@@ -55,6 +55,9 @@
   .such .vorschlaege div { padding:10px; border-top:1px solid #eef1f5; } .such .vorschlaege div:first-child { border-top:0; }
   .leer { text-align:center; color:var(--grau); padding:24px 8px; }
   .gesperrt { background:#f7f9fb; }
+  .karte.intern { border-color:#e0c46c; background:#fffdf5; }
+  .mark { font-size:12px; color:var(--gruen); font-weight:600; }
+  .vs td { padding:4px 3px; vertical-align:top; } .vs input, .vs select { padding:6px 7px; font-size:15px; }
 </style>
 </head>
 <body>
@@ -67,7 +70,7 @@
 
 <script>
 "use strict";
-const APP_VERSION = "1.0";
+const APP_VERSION = "1.1";
 /* ============================================================ Hilfen */
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
@@ -85,6 +88,18 @@ function stunden(z) {
   const [a, b] = [z.von, z.bis].map(t => { const [h, m] = t.split(":").map(Number); return h * 60 + m; });
   let min = b - a; if (min < 0) min += 24 * 60;
   return Math.max(0, (min - zahl(z.pause)) / 60);
+}
+const ARTEN = {fach: "Fachstunde", monteur: "Montage", fahrt: "Hinfahrt", rueckfahrt: "Rückfahrt"};
+const istFahrt = z => z.art === "fahrt" || z.art === "rueckfahrt";
+const gross = s => { s = String(s || "").trim(); return s ? s[0].toUpperCase() + s.slice(1) : ""; };
+/* Fahrzeit in Minuten: Hinfahrt aus den Zeilen „Hinfahrt“; Rückfahrt aus Zeilen „Rückfahrt“,
+   sonst eingetragene Minuten, sonst gleich lang wie die Hinfahrt (angenommen). */
+function fahrtMinuten(d) {
+  const sum = art => d.zeiten.filter(z => z.art === art).reduce((s, z) => s + stunden(z) * 60, 0);
+  const hin = sum("fahrt"), zeilen = d.zeiten.some(z => z.art === "rueckfahrt");
+  const eingetragen = d.rueckfahrt_min !== null && d.rueckfahrt_min !== undefined && d.rueckfahrt_min !== "";
+  const rueck = zeilen ? sum("rueckfahrt") : eingetragen ? zahl(d.rueckfahrt_min) : hin;
+  return {hin: Math.round(hin), rueck: Math.round(rueck), angenommen: !zeilen && !eingetragen && hin > 0};
 }
 async function sha256(daten) {
   const buf = typeof daten === "string" ? new TextEncoder().encode(daten) : daten;
@@ -132,6 +147,7 @@ async function route() {
   if (N && N.status === "entwurf") await nachweisSpeichern(N);
   const h = location.hash.slice(1);
   if (h.startsWith("n/")) { N = await nachweisLaden(decodeURIComponent(h.slice(2))); if (!N) return (location.hash = ""); return N.status === "entwurf" ? editor() : ansicht(); }
+  if (h.startsWith("s/")) { N = await nachweisLaden(decodeURIComponent(h.slice(2))); if (!N || N.status !== "entwurf") return (location.hash = ""); return sprache(); }
   if (h.startsWith("u/")) { N = await nachweisLaden(decodeURIComponent(h.slice(2))); if (!N || N.status !== "entwurf") return (location.hash = ""); return unterschrift(); }
   if (h === "einstellungen") return einstellungen();
   N = null; liste();
@@ -159,8 +175,9 @@ async function neuerNachweis() {
   const id = `NW-${d.getFullYear()}${p(d.getMonth()+1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`;
   const n = {id, status: "entwurf", angelegt: d.toISOString(), fotos: [], unterschrift: null,
     daten: {datum: heute(), kunde: null, baustelle: null, monteur: EINST.monteur || "",
-            zeiten: [{von: jetztZeit(), bis: "", pause: 0, art: "monteur", wer: EINST.monteur || ""}],
-            taetigkeiten: "", material: [], maschinen: [], anfahrt: true, bemerkung: "", kopie_an_kunde: false}};
+            zeiten: [{von: jetztZeit(), bis: "", pause: 0, art: "fach", wer: EINST.monteur || ""}],
+            taetigkeiten: "", material: [], maschinen: [], anfahrt: true, rueckfahrt_min: null, bemerkung: "",
+            offene_arbeiten: "", interne_notiz: "", erinnerungen: [], kopie_an_kunde: false}};
   await nachweisSpeichern(n); location.hash = "n/" + encodeURIComponent(id);
 }
 
@@ -196,7 +213,10 @@ function editor() {
   const d = N.daten;
   kopf("Arbeitsnachweis", `<button onclick="location.hash=''">‹ Liste</button>`);
   const maschinen = STAMM?.maschinen || [];
+  // ältere Entwürfe (App 1.0) um die neuen Felder ergänzen
+  for (const [f, v] of [["offene_arbeiten", ""], ["interne_notiz", ""], ["erinnerungen", []], ["rueckfahrt_min", null]]) if (d[f] === undefined) d[f] = v;
   $("#haupt").innerHTML = `
+  <button class="btn haupt voll" style="margin-bottom:12px" onclick="location.hash='s/${encodeURIComponent(N.id)}'">🎤 Alles einsprechen</button>
   <div class="karte"><h2>Kunde und Baustelle</h2>
     <label>Datum</label><input type="date" id="datum" value="${esc(d.datum)}">
     <label>Kunde</label><div class="such"><input id="kundeSuche" autocomplete="off" placeholder="Name suchen …" value="${esc(d.kunde?.name || "")}"><div class="vorschlaege" id="kundeListe" style="display:none"></div></div>
@@ -206,29 +226,90 @@ function editor() {
   <div class="karte"><h2>Arbeitszeiten <span id="stdGesamt" class="hinweis"></span></h2><div id="zeiten"></div>
     <button class="btn klein" onclick="zeitPlus()">＋ Zeit / weitere Person</button></div>
   <div class="karte"><h2>Ausgeführte Arbeiten</h2><textarea id="taetigkeiten" placeholder="z. B. Leitungen Küche verlegt, 6 Dosen gesetzt, UV verdrahtet">${esc(d.taetigkeiten)}</textarea></div>
-  <div class="karte"><h2>Verbautes Material</h2><div id="material"></div><button class="btn klein" onclick="materialPlus()">＋ Material</button></div>
+  <div class="karte"><h2>Verbautes Material</h2>
+    <div class="such"><input id="matSuche" autocomplete="off" placeholder="Artikel suchen (Name oder Art.-Nr.) …"><div class="vorschlaege" id="matListe" style="display:none"></div></div>
+    <div id="material" style="margin-top:8px"></div><button class="btn klein" onclick="materialPlus()">＋ freier Artikel</button></div>
   <div class="karte"><h2>Anfahrt und Maschinen</h2>
     <label class="check"><input type="checkbox" id="anfahrt" ${d.anfahrt ? "checked" : ""}> Anfahrt heute (Einsatztag)</label>
+    <div id="fahrtInfo"></div>
     ${maschinen.length ? maschinen.map((m, i) => `<label class="check"><input type="checkbox" class="maschine" data-name="${esc(m.name)}" ${d.maschinen.some(x => x.name === m.name) ? "checked" : ""}> ${esc(m.name)} eingesetzt</label>`).join("") : `<p class="hinweis">Maschinenliste kommt mit der Kundenliste vom PC.</p>`}
   </div>
   <div class="karte"><h2>Fotos <button class="btn klein" onclick="$('#fotoInput').click()">📷 Foto</button></h2><div class="fotos" id="fotos"></div></div>
-  <div class="karte"><h2>Bemerkungen</h2><textarea id="bemerkung" placeholder="z. B. Mängel, Wünsche des Kunden, offene Punkte">${esc(d.bemerkung)}</textarea>
+  <div class="karte"><h2>Noch offene Arbeiten</h2><textarea id="offen" placeholder="z. B. Potentialausgleich anschließen, Kabel beschriften">${esc(d.offene_arbeiten)}</textarea>
+    <p class="hinweis" style="margin:4px 0 0">Steht auf dem Nachweis – der Kunde sieht, was noch kommt.</p></div>
+  <div class="karte"><h2>Bemerkungen</h2><textarea id="bemerkung" placeholder="z. B. Mängel, Wünsche des Kunden">${esc(d.bemerkung)}</textarea>
     <label class="check" style="margin-top:8px"><input type="checkbox" id="kopie" ${d.kopie_an_kunde ? "checked" : ""}> Kopie an Kunden (Mail-Entwurf am PC)</label>
     <p class="hinweis" style="margin:0">Standard: aus. Nur einschalten, wenn der Kunde den Nachweis ausdrücklich bekommen soll.</p></div>
+  <div class="karte intern"><h2>🔒 Nur für mich – nicht auf dem Nachweis</h2>
+    <label>Interne Notiz</label><textarea id="intern" placeholder="z. B. Kunde möchte noch Änderungen, Firewall angesprochen">${esc(d.interne_notiz)}</textarea>
+    <label>Erinnerungen</label><div id="erinnerungen"></div>
+    <button class="btn klein" onclick="erinnerungPlus()">＋ Erinnerung</button>
+    <p class="hinweis" style="margin:6px 0 0">Geht als eigene kleine Datei mit in OneDrive; Volta zeigt sie beim Projekt. Der Kunde sieht sie nie.</p></div>
   <button class="btn gefahr voll" onclick="entwurfLoeschen()">Entwurf löschen</button>`;
   unten(`<button class="btn haupt" onclick="zurUnterschrift()">Weiter zur Unterschrift ›</button>`);
 
   const bind = (id, feld, ev = "input", wert = e => e.target.value) => $("#" + id).addEventListener(ev, e => { d[feld] = wert(e); merken(); });
   bind("datum", "datum"); bind("taetigkeiten", "taetigkeiten"); bind("bemerkung", "bemerkung");
+  bind("offen", "offene_arbeiten"); bind("intern", "interne_notiz");
   bind("anfahrt", "anfahrt", "change", e => e.target.checked); bind("kopie", "kopie_an_kunde", "change", e => e.target.checked);
   document.querySelectorAll(".maschine").forEach(c => c.onchange = () => {
     d.maschinen = [...document.querySelectorAll(".maschine:checked")].map(x => ({name: x.dataset.name, tage: 1})); merken();
   });
-  kundeSuche(); baustelleZeichnen(); zeitenZeichnen(); materialZeichnen(); fotosZeichnen();
+  kundeSuche(); baustelleZeichnen(); zeitenZeichnen(); materialSuche(); materialZeichnen(); fotosZeichnen(); erinnerungenZeichnen();
 }
 function merken() {
-  N.daten.stunden_gesamt = Math.round(N.daten.zeiten.reduce((s, z) => s + stunden(z), 0) * 100) / 100;
+  const d = N.daten;
+  d.stunden_gesamt = Math.round(d.zeiten.filter(z => !istFahrt(z)).reduce((s, z) => s + stunden(z), 0) * 100) / 100;
+  const f = fahrtMinuten(d);
+  d.fahrzeit_std = Math.round((f.hin + f.rueck) / 60 * 100) / 100;
+  if (f.hin + f.rueck > 0 && !d.anfahrt) { d.anfahrt = true; const c = $("#anfahrt"); if (c) c.checked = true; }
   clearTimeout(speicherTimer); speicherTimer = setTimeout(() => nachweisSpeichern(N), 400);
+}
+function fahrtInfoZeichnen() {
+  const el = $("#fahrtInfo"); if (!el) return;
+  const d = N.daten, f = fahrtMinuten(d), zeilen = d.zeiten.some(z => z.art === "rueckfahrt");
+  if (!f.hin && !zeilen) { el.innerHTML = `<p class="hinweis" style="margin:2px 0 6px">Tipp: Fahrt als Zeile mit Art „Hinfahrt“ eintragen – sie wird nach Zeit abgerechnet (mindestens die Pauschale).</p>`; return; }
+  el.innerHTML = `<div class="reihe" style="align-items:flex-end"><div><label>Hinfahrt</label><div style="padding:9px 0">${f.hin} Min.</div></div>
+    <div><label>Rückfahrt (Min.)</label>${zeilen ? `<div style="padding:9px 0">${f.rueck} Min. (aus den Zeiten)</div>` :
+      `<input id="rueckMin" inputmode="numeric" placeholder="${f.hin} = wie hin" value="${d.rueckfahrt_min ?? ""}">`}</div></div>
+    <p class="hinweis" style="margin:4px 0 6px">Fahrzeit gesamt ${zahlDE((f.hin + f.rueck) / 60)} Std.${f.angenommen ? " – Rückfahrt gleich lang angenommen" : ""}. Leer lassen = so lang wie die Hinfahrt.</p>`;
+  const r = $("#rueckMin");
+  if (r) r.oninput = () => { d.rueckfahrt_min = r.value.trim() === "" ? null : zahl(r.value); merken(); $("#stdGesamt").textContent = `gesamt ${zahlDE(d.stunden_gesamt)} Std.`; };
+  if (r) r.onchange = () => fahrtInfoZeichnen();
+}
+function erinnerungenZeichnen(fest = false) {
+  const el = $("#erinnerungen"); if (!el) return;
+  const l = N.daten.erinnerungen || [];
+  el.innerHTML = l.map((e, i) => `<div class="zeile">${fest ? "" : `<button class="weg" data-i="${i}">×</button>`}
+      ${fest ? `<div><b>${esc(new Date(e.wann).toLocaleString("de-DE", {dateStyle: "medium", timeStyle: "short"}))}</b> – ${esc(e.text)}</div>` :
+      `<div class="reihe" style="margin-right:26px"><div><label>Wann</label><input type="datetime-local" data-i="${i}" data-f="wann" value="${esc(e.wann)}"></div></div>
+      <label>Woran</label><input data-i="${i}" data-f="text" value="${esc(e.text)}" placeholder="z. B. Herrn Müller anrufen">`}
+      <button class="btn klein" style="margin-top:6px" data-kal="${i}">📅 In den Kalender</button></div>`).join("")
+    || (fest ? "" : `<p class="hinweis" style="margin:0 0 6px">Keine.</p>`);
+  el.querySelectorAll("input").forEach(x => x.oninput = () => { l[x.dataset.i][x.dataset.f] = x.value; merken(); });
+  el.querySelectorAll(".weg").forEach(b => b.onclick = () => { l.splice(+b.dataset.i, 1); erinnerungenZeichnen(); merken(); });
+  el.querySelectorAll("[data-kal]").forEach(b => b.onclick = () => kalender(l[+b.dataset.kal]));
+}
+function erinnerungPlus() {
+  const m = new Date(); m.setDate(m.getDate() + 1);
+  const p = n => String(n).padStart(2, "0");
+  N.daten.erinnerungen.push({wann: `${m.getFullYear()}-${p(m.getMonth() + 1)}-${p(m.getDate())}T08:00`, text: ""});
+  erinnerungenZeichnen(); merken();
+}
+/* Kalendereintrag (.ics) mit Erinnerung zur Startzeit – das iPhone fragt „Zum Kalender hinzufügen“. Nichts geht ins Internet. */
+function kalender(e) {
+  if (!e?.wann || !e.text?.trim()) return toast("Bitte Zeitpunkt und Text der Erinnerung eintragen.", true);
+  const p = n => String(n).padStart(2, "0"), dt = new Date(e.wann);
+  if (isNaN(dt)) return toast("Zeitpunkt ist ungültig.", true);
+  const f = x => `${x.getFullYear()}${p(x.getMonth() + 1)}${p(x.getDate())}T${p(x.getHours())}${p(x.getMinutes())}00`;
+  const escI = s => String(s).replace(/[\\;,]/g, m => "\\" + m).replace(/\r?\n/g, "\\n");
+  const titel = e.text.trim() + (N.daten.kunde?.name ? ` (${N.daten.kunde.name})` : "");
+  const ics = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Volta//Arbeitsnachweis//DE", "BEGIN:VEVENT",
+    `UID:${N.id}-${dt.getTime()}@volta-nachweis`, `DTSTAMP:${new Date().toISOString().replace(/[-:]/g, "").slice(0, 15)}Z`,
+    `DTSTART:${f(dt)}`, `DTEND:${f(new Date(dt.getTime() + 15 * 60000))}`, `SUMMARY:${escI(titel)}`,
+    `DESCRIPTION:${escI("Aus Arbeitsnachweis " + N.id)}`,
+    "BEGIN:VALARM", "ACTION:DISPLAY", `DESCRIPTION:${escI(titel)}`, "TRIGGER:PT0M", "END:VALARM", "END:VEVENT", "END:VCALENDAR"].join("\r\n");
+  location.href = "data:text/calendar;charset=utf-8," + encodeURIComponent(ics);
 }
 function kundeSuche() {
   const inp = $("#kundeSuche"), liste = $("#kundeListe"), d = N.daten;
@@ -281,25 +362,65 @@ function zeitenZeichnen() {
       <div class="reihe"><div><label>Beginn</label><input type="time" data-i="${i}" data-f="von" value="${esc(z.von)}"></div>
         <div><label>Ende</label><input type="time" data-i="${i}" data-f="bis" value="${esc(z.bis)}"></div>
         <div><label>Pause (Min.)</label><input inputmode="numeric" data-i="${i}" data-f="pause" value="${esc(z.pause || "")}"></div></div>
-      <div class="reihe"><div><label>Art</label><select data-i="${i}" data-f="art"><option value="monteur">Montage</option><option value="fach" ${z.art === "fach" ? "selected" : ""}>Fachstunde (Prüfen, Fehlersuche, Programmieren)</option></select></div>
+      <div class="reihe"><div><label>Art</label><select data-i="${i}" data-f="art">${Object.entries(ARTEN).map(([k, v]) => `<option value="${k}" ${(z.art || "monteur") === k ? "selected" : ""}>${v}</option>`).join("")}</select></div>
         <div><label>Wer</label><input data-i="${i}" data-f="wer" value="${esc(z.wer)}"></div></div>
+      <label>Was (optional)</label><input data-i="${i}" data-f="text" value="${esc(z.text || "")}" placeholder="z. B. Schrank zurückgebaut">
       <div class="summe" data-std="${i}">${zahlDE(stunden(z))} Std.</div></div>`).join("");
-  const gesamt = () => { merken(); $("#stdGesamt").textContent = `gesamt ${zahlDE(d.stunden_gesamt)} Std.`; };
+  const gesamt = () => { merken(); $("#stdGesamt").textContent = `gesamt ${zahlDE(d.stunden_gesamt)} Std.`; fahrtInfoZeichnen(); };
   $("#zeiten").querySelectorAll("input, select").forEach(el => el.oninput = el.onchange = () => {
     const z = d.zeiten[el.dataset.i]; z[el.dataset.f] = el.dataset.f === "pause" ? zahl(el.value) : el.value;
     $(`[data-std="${el.dataset.i}"]`).textContent = zahlDE(stunden(z)) + " Std."; gesamt();
   });
+  $("#zeiten").querySelectorAll("select").forEach(el => el.addEventListener("change", fahrtInfoZeichnen));
   $("#zeiten").querySelectorAll(".weg").forEach(b => b.onclick = () => { d.zeiten.splice(+b.dataset.i, 1); zeitenZeichnen(); });
   gesamt();
 }
-function zeitPlus() { const l = N.daten.zeiten.at(-1) || {}; N.daten.zeiten.push({von: l.bis || "", bis: "", pause: 0, art: "monteur", wer: l.wer || EINST.monteur || ""}); zeitenZeichnen(); }
-function materialZeichnen() {
+function zeitPlus() { const l = N.daten.zeiten.at(-1) || {}; N.daten.zeiten.push({von: l.bis || "", bis: "", pause: 0, art: "fach", wer: l.wer || EINST.monteur || ""}); zeitenZeichnen(); }
+/* Material: offenes Material der Baustelle (●, vom PC) zuerst, dann alle eingekauften Artikel – ohne Preise */
+function baustelleMaterial() {
   const d = N.daten;
+  if (!d.kunde?.nr || !d.baustelle?.nr) return [];
+  const k = STAMM?.kunden.find(x => x.nr === d.kunde.nr);
+  return k?.baustellen?.find(b => b.nr === d.baustelle.nr)?.material || [];
+}
+function alsNachweisMaterial(m, menge) {
+  return {menge: menge ?? (m.quelle ? m.menge : 1), einheit: m.einheit || "Stk", text: m.text,
+          ...(m.hnr ? {hnr: m.hnr} : {}), ...(m.quelle ? {quelle: m.quelle, offen: m.menge} : {})};
+}
+function materialHinzu(neu) {   // gleiche Baustellen-Position nicht doppelt – dann Menge übernehmen
+  const l = N.daten.material, x = neu.quelle ? l.find(m => m.quelle === neu.quelle) : null;
+  if (x) x.menge = neu.menge; else l.push(neu);
+}
+function materialSuche() {
+  const inp = $("#matSuche"), liste = $("#matListe");
+  const zeigen = () => {
+    const q = inp.value.trim().toLowerCase(), worte = q.split(/\s+/).filter(Boolean);
+    const passt = m => worte.every(w => (m.text + " " + (m.hnr || "")).toLowerCase().includes(w));
+    const drin = new Set(N.daten.material.map(m => m.quelle).filter(Boolean));
+    const bau = baustelleMaterial().filter(m => !drin.has(m.quelle) && passt(m));
+    const kat = q.length >= 2 ? (STAMM?.artikel || []).filter(passt).slice(0, 25) : [];
+    liste.innerHTML = bau.map((m, i) => `<div data-b="${i}"><b>● ${esc(m.text)}</b><br><span class="hinweis">Baustelle, offen: ${zahlDE(m.menge)} ${esc(m.einheit)}${m.hnr ? " · " + esc(m.hnr) : ""}</span></div>`).join("")
+      + kat.map((m, i) => `<div data-k="${i}">${esc(m.text)}<br><span class="hinweis">${m.lager ? "📦 Lager · " : ""}${esc(m.einheit)}${m.hnr ? " · " + esc(m.hnr) : ""}</span></div>`).join("")
+      + (!STAMM?.artikel ? `<div class="hinweis">Artikelliste fehlt – Kundenliste vom PC neu laden.</div>` : !bau.length && !kat.length ? `<div class="hinweis">${q.length < 2 ? "Mind. 2 Buchstaben eingeben" : "Nichts gefunden – „＋ freier Artikel“ nehmen"}</div>` : "");
+    liste.style.display = "block";
+    liste.querySelectorAll("[data-b],[data-k]").forEach(el => el.onpointerdown = ev => {
+      ev.preventDefault();
+      const m = el.dataset.b !== undefined ? bau[+el.dataset.b] : kat[+el.dataset.k];
+      materialHinzu(alsNachweisMaterial(m)); inp.value = ""; liste.style.display = "none"; materialZeichnen(); merken();
+    });
+  };
+  inp.onfocus = zeigen; inp.oninput = zeigen;
+  inp.onblur = () => setTimeout(() => liste.style.display = "none", 150);
+}
+function materialZeichnen() {
+  const d = N.daten, EINH = ["Stk", "m", "m²", "kg", "l", "psch.", "Set"];
   $("#material").innerHTML = d.material.length ? d.material.map((m, i) => `
     <div class="zeile"><button class="weg" data-i="${i}">×</button>
-      <div class="reihe" style="margin-right:26px"><div style="flex:0 0 70px"><label>Menge</label><input inputmode="decimal" data-i="${i}" data-f="menge" value="${esc(m.menge ? zahlDE(m.menge) : "")}"></div>
-        <div style="flex:0 0 80px"><label>Einheit</label><select data-i="${i}" data-f="einheit">${["Stk", "m", "psch.", "Set"].map(e => `<option ${m.einheit === e ? "selected" : ""}>${e}</option>`).join("")}</select></div></div>
-      <label>Artikel</label><input data-i="${i}" data-f="text" value="${esc(m.text)}" placeholder="z. B. NYM-J 3x1,5"></div>`).join("") : `<p class="hinweis" style="margin:0 0 8px">Optional – die Abrechnung läuft über die Materialrechnungen. Hier nur, was zum Abgleich hilft.</p>`;
+      <div class="reihe" style="margin-right:26px"><div style="flex:0 0 80px"><label>Menge</label><input inputmode="decimal" data-i="${i}" data-f="menge" value="${esc(m.menge ? zahlDE(m.menge) : "")}"></div>
+        <div style="flex:0 0 80px"><label>Einheit</label><select data-i="${i}" data-f="einheit">${[...new Set([...EINH, m.einheit])].map(e => `<option ${m.einheit === e ? "selected" : ""}>${esc(e)}</option>`).join("")}</select></div></div>
+      <label>Artikel</label><input data-i="${i}" data-f="text" value="${esc(m.text)}" placeholder="z. B. NYM-J 3x1,5">
+      ${m.quelle ? `<div class="mark">● von der Baustelle (offen ${zahlDE(m.offen ?? 0)} ${esc(m.einheit)})${zahl(m.menge) > (m.offen ?? Infinity) ? ` – <span style="color:var(--rot)">mehr als offen!</span>` : ""}</div>` : m.hnr ? `<div class="hinweis">Art.-Nr. ${esc(m.hnr)}</div>` : ""}</div>`).join("")
+    : `<p class="hinweis" style="margin:0 0 8px">Oben suchen – ● sind die Artikel, die für diese Baustelle gekauft und noch nicht abgerechnet sind.</p>`;
   $("#material").querySelectorAll("input, select").forEach(el => el.oninput = el.onchange = () => {
     const m = d.material[el.dataset.i]; m[el.dataset.f] = el.dataset.f === "menge" ? zahl(el.value) : el.value; merken();
   });
@@ -339,7 +460,7 @@ function pruefen() {
   if (!d.datum) f.push("Datum");
   if (!d.kunde?.name) f.push("Kunde");
   if (!d.baustelle || (!d.baustelle.nr && !d.baustelle.name)) f.push("Baustelle");
-  if (!d.zeiten.some(z => stunden(z) > 0)) f.push("Arbeitszeit (Beginn und Ende)");
+  if (!d.zeiten.some(z => !istFahrt(z) && stunden(z) > 0)) f.push("Arbeitszeit (Beginn und Ende)");
   if (!d.taetigkeiten.trim()) f.push("Ausgeführte Arbeiten");
   return f;
 }
@@ -352,16 +473,229 @@ async function zurUnterschrift() {
   location.hash = "u/" + encodeURIComponent(N.id);
 }
 
+/* ============================================================ Spracheingabe (Diktat der iPhone-Tastatur → Felder)
+   Alles läuft hier auf dem Handy: kein Internet, kein KI-Dienst. Ergebnis immer erst als Vorschau zum Prüfen. */
+const ZAHLWORT = {ein: 1, eine: 1, einen: 1, einem: 1, einer: 1, zwei: 2, drei: 3, vier: 4, fuenf: 5, sechs: 6, sieben: 7, acht: 8,
+  neun: 9, zehn: 10, elf: 11, zwoelf: 12, fuenfzehn: 15, zwanzig: 20, dreissig: 30, vierzig: 40, fuenfzig: 50, hundert: 100};
+const normW = s => String(s ?? "").toLowerCase().replace(/ä/g, "ae").replace(/ö/g, "oe").replace(/ü/g, "ue").replace(/ß/g, "ss")
+  .replace(/[^a-z0-9]+/g, " ").trim();
+const STOPPWORTE = new Set("mit und oder der die das den dem des fuer von vom im in am an auf zu zur zum ein eine einen einem einer alle neue neuen neuer neues neu stueck stk meter noch auch dazu sowie paar je".split(" "));
+const wStamm = w => w.length > 5 ? w.replace(/(ern|en|er|n|e|s)$/, "") : w;
+// gleichbedeutende Wörter (allgemein, keine Kundendaten)
+const SYNONYME = [["serverschrank", "netzwerkschrank", "datenschrank", "rack", "wandgehaeus", "wandschrank", "netzwerkgehaeus", "verteilerschrank"],
+  ["lueft", "ventilator"], ["steckdosenleist", "steckerleist", "mehrfachsteckdos"], ["fi", "fehlerstromschutzschalt"],
+  ["ls", "leitungsschutzschalt", "sicherungsautomat"], ["leerrohr", "isolierrohr", "wellrohr"]];
+function wortPasst(w, artWorte) {
+  const s = wStamm(w), gruppe = SYNONYME.find(g => g.includes(s)) || [s];
+  return artWorte.some(a => gruppe.some(x => a.includes(x)) || (a.length >= 5 && s.includes(wStamm(a))));
+}
+function trefferWert(worte, text) {
+  const aw = normW(text).split(" ");
+  return worte.length ? worte.filter(w => wortPasst(w, aw)).length / worte.length : 0;
+}
+function materialSuchen(eintrag) {
+  const worte = normW(eintrag.roh).split(" ").filter(w => w.length >= 2 && !STOPPWORTE.has(w) && !/^\d+$/.test(w));
+  const schwelle = worte.length <= 1 ? 1 : 0.5;
+  const bewerten = l => l.map(m => ({m, s: trefferWert(worte, m.text + " " + (m.hnr || ""))})).filter(x => x.s >= schwelle);
+  const bau = bewerten(baustelleMaterial()), kat = bewerten(STAMM?.artikel || []);
+  const best = l => Math.max(0, ...l.map(x => x.s));
+  if (bau.length && best(bau) >= best(kat)) return {quelle: "baustelle", treffer: bau.filter(x => x.s === best(bau)).map(x => x.m)};
+  if (kat.length) return {quelle: "katalog", treffer: kat.filter(x => x.s === best(kat)).slice(0, 1).map(x => x.m)};
+  return {quelle: null, treffer: []};
+}
+function materialTeile(text) {
+  return text.split(/,|;|\bund\b|\bsowie\b|\bplus\b/i).map(s => s.trim().replace(/[.!?:]+$/, "")).filter(Boolean).map(s => {
+    const w = s.split(/\s+/);
+    let menge = null, einheit = null, alle = false;
+    while (w.length) {
+      const x = normW(w[0]);
+      if (["die", "alle", "saemtliche"].includes(x)) { alle = true; w.shift(); continue; }
+      if (["der", "das", "den", "dem", "des", "noch", "dann", "auch"].includes(x)) { w.shift(); continue; }
+      const n = /^\d+([.,]\d+)?$/.test(w[0]) ? zahl(w[0]) : ZAHLWORT[x];
+      if (n !== undefined && menge === null) { menge = n; w.shift(); continue; }
+      if (menge !== null && /^(meter|m|stueck|stk|stck)$/.test(x)) { einheit = x.startsWith("m") ? "m" : "Stk"; w.shift(); continue; }
+      break;
+    }
+    return {roh: w.join(" "), menge, einheit, alle};
+  }).filter(x => x.roh);
+}
+const satzTeile = t => t.replace(/([.!?])\s+/g, "$1\n").split("\n").map(s => s.trim()).filter(Boolean);
+const OFFEN_RE = /\b(muss|muessen|müssen|sollte|sollten|fehlt|fehlen)\b.*\bnoch\b|\bnoch\b.*\b(muss|muessen|müssen|fehlt|fehlen|zu erledigen)\b|\bnoch\s+zu\s+(machen|erledigen|montieren|setzen|anschließen|anschliessen)\b|\bnoch\s+nicht\s+(fertig|erledigt|angeschlossen|montiert|gemacht)\b|\b(ist|sind)\s+noch\s+offen\b/i;
+function erinnerungLesen(s) {
+  const l = s.toLowerCase(), jetzt = new Date();
+  const tag = new Date(jetzt.getFullYear(), jetzt.getMonth(), jetzt.getDate());
+  const WT = ["sonntag", "montag", "dienstag", "mittwoch", "donnerstag", "freitag", "samstag"];
+  let t = s;
+  const dm = l.match(/\b(?:am\s+)?(\d{1,2})\.\s?(\d{1,2})\.(\d{2,4})?/);
+  if (/übermorgen|uebermorgen/.test(l)) { tag.setDate(tag.getDate() + 2); t = t.replace(/\b(übermorgen|uebermorgen)\b/i, ""); }
+  else if (/\bmorgen\b/.test(l)) { tag.setDate(tag.getDate() + 1); t = t.replace(/\bmorgen\b/i, ""); }
+  else if (/\bheute\b/.test(l)) t = t.replace(/\bheute\b/i, "");
+  else if (WT.some(w => l.includes(w))) {
+    const i = WT.findIndex(w => l.includes(w));
+    tag.setDate(tag.getDate() + (((i - tag.getDay() + 7) % 7) || 7));
+    t = t.replace(new RegExp(`\\b(am\\s+)?(nächsten\\s+|naechsten\\s+|kommenden\\s+)?${WT[i]}\\b`, "i"), "");
+  } else if (dm) {
+    const j = dm[3] ? (dm[3].length === 2 ? 2000 + +dm[3] : +dm[3]) : tag.getFullYear();
+    tag.setFullYear(j, +dm[2] - 1, +dm[1]);
+    if (!dm[3] && tag < new Date(jetzt.getFullYear(), jetzt.getMonth(), jetzt.getDate())) tag.setFullYear(j + 1);
+    t = t.replace(dm[0], "");
+  }
+  let h = 8, mi = 0;
+  const um = t.match(/\bum\s+(\d{1,2})(?:[:.](\d{2}))?(?:\s*uhr(?:\s*(\d{2}))?)?/i);
+  if (um) { h = Math.min(23, +um[1]); mi = Math.min(59, +(um[2] || um[3] || 0)); t = t.replace(um[0], ""); }
+  t = t.replace(/^\W*(bitte\s+)?(erinnere?|erinnert)\s+mich\s*(bitte\s*)?(daran\s*)?/i, "").replace(/\s{2,}/g, " ").trim();
+  if (/^,?\s*(dass|das)\s+ich\s+/i.test(t)) {   // Nebensatz → Grundform: „dass ich X kontaktiere und … bespreche“ → „X kontaktieren und … besprechen“
+    t = t.replace(/^,?\s*(dass|das)\s+ich\s+/i, "").replace(/[.!?]+$/, "")
+      .split(/\s+und\s+/).map(teil => teil.replace(/\b([a-zäöüß]+e)$/, "$1n")).join(" und ");
+  }
+  const p = n => String(n).padStart(2, "0");
+  return {wann: `${tag.getFullYear()}-${p(tag.getMonth() + 1)}-${p(tag.getDate())}T${p(h)}:${p(mi)}`, text: gross(t.replace(/[.!?]+$/, "").trim()), an: true};
+}
+function zeitenLesen(text) {
+  const erg = [], re = /(?:\bvon\s+)?\b(\d{1,2})(?:[:.](\d{2}))?\s*(?:uhr\s*)?(?:-|–|bis)\s*(\d{1,2})(?:[:.](\d{2}))?(?:\s*uhr\b)?/gi;
+  const treffer = [...text.matchAll(re)].filter(m => +m[1] <= 24 && +m[3] <= 24 && +(m[2] || 0) < 60 && +(m[4] || 0) < 60);
+  const p = n => String(n).padStart(2, "0");
+  treffer.forEach((m, i) => {
+    const ende = i + 1 < treffer.length ? treffer[i + 1].index : text.length;
+    let was = text.slice(m.index + m[0].length, ende).replace(/^[\s.,:;–-]+/, "").replace(/[\s.,;]+$/, "")
+      .replace(/\s+(und|dann|danach|anschließend|anschliessend|von)$/i, "").trim();
+    const l = was.toLowerCase();
+    if (/^(pause|mittag)/.test(l)) return;
+    const art = /rückfahrt|rueckfahrt|heimfahrt|rückweg|rueckweg|zurückgefahren|zurueckgefahren|nach hause/.test(l) ? "rueckfahrt"
+      : /\ban(ge)?fahrt|\bhinfahrt|\bfahrzeit|\bgefahren\b|^fahrt\b/.test(l) ? "fahrt"
+      : /\bmonteur|\bmontagestunde/.test(l) ? "monteur" : "fach";
+    was = was.replace(/[,\s]*\b(als\s+|in\s+)?(monteur(stunden?)?|montagestunden?|fachstunden?)\b/i, "").trim();
+    erg.push({von: `${p(+m[1] % 24)}:${p(+(m[2] || 0))}`, bis: `${p(+m[3] % 24)}:${p(+(m[4] || 0))}`, art,
+              text: istFahrt({art}) ? "" : gross(was), an: true});
+  });
+  return {zeiten: erg, rest: treffer.length ? text.slice(0, treffer[0].index) : text};
+}
+function sprachAuswerten(roh) {
+  let text = String(roh || "").replace(/\b(\d{1,2})\s*uhr\s*(\d{2})\b/gi, "$1:$2").replace(/\s+/g, " ").trim();
+  const V = {zeiten: [], material: [], saetze: [], erinnerungen: []};
+  // 1. Erinnerungen herausziehen (egal wo im Text)
+  text = satzTeile(text).filter(s => { if (/erinner/i.test(s)) { V.erinnerungen.push(erinnerungLesen(s)); return false; } return true; }).join(" ");
+  // 2. Abschnitte nach Stichworten
+  const MARKER = [["material", /(?:dazu\s+|außerdem\s+|ausserdem\s+)?(?:habe|hab)\s+ich\s+(?:\S+\s+){0,2}material(?:ien)?\s+(?:verbaut|eingebaut|verwendet|montiert|gebraucht)\s*:?|\b(?:verbautes\s+)?material(?:ien)?\s*:|\bverbaut\s*:/gi],
+                  ["bemerkung", /\bbemerkung(?:en)?\s*:?/gi], ["offen", /\boffene\s+(?:punkte|arbeiten)\s*:?|\bnoch\s+offen\s*:/gi],
+                  ["intern", /\binterne?\s+notiz\s*:?|\bintern\s*:/gi]];
+  const marken = MARKER.flatMap(([art, re]) => [...text.matchAll(re)].map(m => ({art, start: m.index, ende: m.index + m[0].length})))
+    .sort((a, b) => a.start - b.start).filter((m, i, l) => !i || m.start >= l[i - 1].ende);
+  const teile = [{art: "zeiten", text: text.slice(0, marken[0]?.start ?? text.length)}]
+    .concat(marken.map((m, i) => ({art: m.art, text: text.slice(m.ende, marken[i + 1]?.start ?? text.length)})));
+  const satzZuordnen = (s, vorgabe) => V.saetze.push({text: gross(s.replace(/[.!?]+$/, "")), ziel: OFFEN_RE.test(s) ? "offen" : vorgabe});
+  for (const t of teile) {
+    if (t.art === "zeiten") {
+      const z = zeitenLesen(t.text);
+      V.zeiten.push(...z.zeiten);
+      if (!z.zeiten.length) satzTeile(t.text).forEach(s => satzZuordnen(s, "taetigkeit"));
+    } else if (t.art === "material") {
+      const [liste, ...rest] = t.text.replace(/([.!?])\s+/, "$1\n").split("\n");
+      for (const e of materialTeile(liste)) {
+        const f = materialSuchen(e);
+        if (f.quelle === "baustelle") f.treffer.forEach((m, i) => V.material.push({...alsNachweisMaterial(m, e.menge === null || e.alle ? m.menge : e.menge),
+            an: e.menge === null || e.alle || i === 0, hinweis: `● Baustelle – gesagt: „${e.roh}“`}));
+        else if (f.quelle === "katalog") V.material.push({...alsNachweisMaterial(f.treffer[0], e.menge ?? 1), ...(e.einheit ? {einheit: e.einheit} : {}),
+            an: true, hinweis: `aus allen Artikeln – gesagt: „${e.roh}“, Menge prüfen`});
+        else V.material.push({menge: e.menge ?? 1, einheit: e.einheit || "Stk", text: gross(e.roh), an: true, hinweis: "nicht in der Liste – freier Text"});
+      }
+      rest.join(" ").trim() && satzTeile(rest.join(" ")).forEach(s => satzZuordnen(s, "intern"));
+    } else satzTeile(t.text).forEach(s => satzZuordnen(s, {bemerkung: "intern", offen: "offen", intern: "intern"}[t.art]));
+  }
+  V.saetze = V.saetze.filter(s => s.text);
+  return V;
+}
+
+function sprache() {
+  kopf("Einsprechen", `<button onclick="location.hash='n/${encodeURIComponent(N.id)}'">‹ Zurück</button>`);
+  $("#haupt").innerHTML = `
+  <div class="karte"><h2>Alles einsprechen</h2>
+    <p class="hinweis" style="margin-top:0">Ins Feld tippen, dann auf der Tastatur das <b>🎤 Mikrofon</b>. Frei sprechen, z. B.:<br>
+    „Von 8 bis 8:30 Anfahrt. 8:30 bis 11:30 Schrank zurückgebaut. 11:30 bis 12:30 Kabelkanal montiert.
+    Dazu habe ich das Material verbaut: Lüfter, die Patchkabel und 20 Käfigmuttern.
+    Bemerkung: Es muss noch der Potentialausgleich angeschlossen werden. Kunde möchte noch Änderungen.
+    Erinnere mich morgen um 10 Uhr, dass ich den Kunden anrufe.“</p>
+    <p class="hinweis">Stichworte: <b>Material:</b> · <b>Bemerkung:</b> · <b>Offene Arbeiten:</b> · <b>Intern:</b> · <b>Erinnere mich …</b> – „die Patchkabel“ = alle offenen, „2 Patchkabel“ = genau 2. Zeiten sind Fachstunden, außer du sagst „Monteur“; „Anfahrt“ = Hinfahrt.</p>
+    <textarea id="sprachText" style="min-height:190px" placeholder="Hier hinein diktieren …">${esc(N.sprach_text || "")}</textarea>
+    ${baustelleMaterial().length ? "" : `<p class="hinweis" style="color:#8a6100">Für diese Baustelle ist keine Materialliste da${N.daten.baustelle?.nr ? "" : " (erst Kunde und Baustelle wählen)"} – Material wird dann in allen Artikeln gesucht.</p>`}</div>
+  <div id="vorschau"></div>`;
+  const ta = $("#sprachText");
+  ta.oninput = () => { N.sprach_text = ta.value; clearTimeout(speicherTimer); speicherTimer = setTimeout(() => nachweisSpeichern(N), 400); };
+  unten(`<button class="btn haupt" id="auswerten">Auswerten ›</button>`);
+  $("#auswerten").onclick = () => {
+    if (!ta.value.trim()) return toast("Erst etwas einsprechen.", true);
+    vorschauZeichnen(sprachAuswerten(ta.value));
+  };
+}
+function vorschauZeichnen(V) {
+  const ZIELE = {taetigkeit: "Ausgeführte Arbeiten", offen: "Noch offen (auf Nachweis)", bemerkung: "Bemerkung (auf Nachweis)", intern: "🔒 Interne Notiz", weg: "– weglassen –"};
+  const box = (l, i) => `<input type="checkbox" data-l="${l}" data-i="${i}" data-f="an" ${V[l][i].an ? "checked" : ""} style="width:22px;height:22px">`;
+  $("#vorschau").innerHTML = `
+  <div class="karte"><h2>Vorschau – bitte prüfen</h2>
+    <p class="hinweis" style="margin-top:0">Alles ist noch änderbar. Nur Angehaktes wird übernommen.</p>
+    <h2 style="margin-top:10px">Zeiten</h2>
+    ${V.zeiten.length ? `<table class="vs" style="width:100%">${V.zeiten.map((z, i) => `<tr><td>${box("zeiten", i)}</td>
+      <td style="white-space:nowrap">${esc(z.von)}–${esc(z.bis)}</td>
+      <td><select data-l="zeiten" data-i="${i}" data-f="art">${Object.entries(ARTEN).map(([k, v]) => `<option value="${k}" ${z.art === k ? "selected" : ""}>${v}</option>`).join("")}</select>
+      ${istFahrt(z) ? "" : `<input data-l="zeiten" data-i="${i}" data-f="text" value="${esc(z.text)}" style="margin-top:4px">`}</td></tr>`).join("")}</table>`
+      : `<p class="hinweis">Keine Zeiten erkannt (z. B. „von 8 bis 11:30 …“).</p>`}
+    <h2 style="margin-top:12px">Material</h2>
+    ${V.material.length ? `<table class="vs" style="width:100%">${V.material.map((m, i) => `<tr><td>${box("material", i)}</td>
+      <td style="width:70px"><input inputmode="decimal" data-l="material" data-i="${i}" data-f="menge" value="${esc(zahlDE(m.menge))}"></td>
+      <td>${esc(m.einheit)}</td><td><input data-l="material" data-i="${i}" data-f="text" value="${esc(m.text)}">
+      <div class="hinweis" ${m.quelle ? `style="color:var(--gruen)"` : m.hinweis.startsWith("nicht") ? `style="color:#8a6100"` : ""}>${esc(m.hinweis)}</div></td></tr>`).join("")}</table>`
+      : `<p class="hinweis">Kein Material erkannt (Stichwort „Material:“).</p>`}
+    <h2 style="margin-top:12px">Texte</h2>
+    ${V.saetze.length ? V.saetze.map((s, i) => `<div class="zeile"><select data-l="saetze" data-i="${i}" data-f="ziel">${Object.entries(ZIELE).map(([k, v]) => `<option value="${k}" ${s.ziel === k ? "selected" : ""}>${v}</option>`).join("")}</select>
+      <textarea data-l="saetze" data-i="${i}" data-f="text" style="min-height:54px;margin-top:4px">${esc(s.text)}</textarea></div>`).join("") : `<p class="hinweis">Keine weiteren Texte.</p>`}
+    <h2 style="margin-top:12px">Erinnerungen</h2>
+    ${V.erinnerungen.length ? `<table class="vs" style="width:100%">${V.erinnerungen.map((e, i) => `<tr><td>${box("erinnerungen", i)}</td>
+      <td><input type="datetime-local" data-l="erinnerungen" data-i="${i}" data-f="wann" value="${esc(e.wann)}">
+      <input data-l="erinnerungen" data-i="${i}" data-f="text" value="${esc(e.text)}" style="margin-top:4px"></td></tr>`).join("")}</table>
+      <p class="hinweis">Nach dem Übernehmen bei der Erinnerung „📅 In den Kalender“ tippen.</p>` : `<p class="hinweis">Keine („Erinnere mich morgen um 10 Uhr …“).</p>`}
+  </div>`;
+  $("#vorschau").querySelectorAll("[data-l]").forEach(el => el.oninput = el.onchange = () => {
+    const x = V[el.dataset.l][+el.dataset.i], f = el.dataset.f;
+    x[f] = f === "an" ? el.checked : f === "menge" ? zahl(el.value) : el.value;
+  });
+  unten(`<button class="btn" id="auswerten">Neu auswerten</button><button class="btn gruen" id="uebernehmen">✓ Übernehmen</button>`);
+  $("#auswerten").onclick = () => vorschauZeichnen(sprachAuswerten($("#sprachText").value));
+  $("#uebernehmen").onclick = () => uebernehmen(V);
+  $("#vorschau").scrollIntoView({behavior: "smooth"});
+}
+function uebernehmen(V) {
+  const d = N.daten, monteur = EINST.monteur || d.monteur || "";
+  const zeiten = V.zeiten.filter(z => z.an);
+  if (zeiten.length) {
+    const leer = d.zeiten.every(z => !z.bis);   // nur die vorbelegte, leere Zeile → ersetzen
+    const neu = zeiten.map(z => ({von: z.von, bis: z.bis, pause: 0, art: z.art, wer: monteur, ...(z.text?.trim() && !istFahrt(z) ? {text: z.text.trim()} : {})}));
+    d.zeiten = (leer ? neu : [...d.zeiten, ...neu]).sort((a, b) => (a.von || "").localeCompare(b.von || ""));
+  }
+  const anhaengen = (feld, zeilen) => { if (zeilen.length) d[feld] = [(d[feld] || "").trim(), ...zeilen].filter(Boolean).join("\n"); };
+  anhaengen("taetigkeiten", [...zeiten.filter(z => !istFahrt(z) && z.text?.trim()).map(z => z.text.trim()),
+                             ...V.saetze.filter(s => s.ziel === "taetigkeit").map(s => s.text)]);
+  anhaengen("offene_arbeiten", V.saetze.filter(s => s.ziel === "offen").map(s => s.text));
+  anhaengen("bemerkung", V.saetze.filter(s => s.ziel === "bemerkung").map(s => s.text));
+  anhaengen("interne_notiz", V.saetze.filter(s => s.ziel === "intern").map(s => s.text));
+  for (const m of V.material.filter(m => m.an && m.text.trim())) { const {an, hinweis, ...rest} = m; materialHinzu(rest); }
+  d.erinnerungen = [...(d.erinnerungen || []), ...V.erinnerungen.filter(e => e.an && e.text.trim()).map(e => ({wann: e.wann, text: e.text.trim()}))];
+  merken(); nachweisSpeichern(N);
+  location.hash = "n/" + encodeURIComponent(N.id);
+  setTimeout(() => toast("Übernommen – bitte alles noch einmal ansehen."), 300);
+}
+
 /* ============================================================ Zusammenfassung (für Kunde und Ansicht) */
 function zusammenfassung() {
   const d = N.daten;
   return `<div class="karte lesen">
     <p><b>${esc(datumDE(d.datum))}</b> · ${esc(d.kunde?.name)}${d.baustelle?.name ? " · " + esc(d.baustelle.name) : ""}</p>
-    <table>${d.zeiten.map(z => `<tr><td>${esc(z.wer)}</td><td>${esc(z.von)}–${esc(z.bis)}${z.pause ? ` (${z.pause} Min. Pause)` : ""}</td><td class="r">${zahlDE(stunden(z))} Std.</td></tr>`).join("")}
-      <tr><td colspan="2"><b>Gesamt</b></td><td class="r"><b>${zahlDE(d.stunden_gesamt)} Std.</b></td></tr></table>
+    <table>${d.zeiten.map(z => `<tr><td>${esc(z.wer)}<div class="hinweis">${ARTEN[z.art || "monteur"]}</div></td><td>${esc(z.von)}–${esc(z.bis)}${z.pause ? ` (${z.pause} Min. Pause)` : ""}${z.text ? `<div class="hinweis">${esc(z.text)}</div>` : ""}</td><td class="r">${zahlDE(stunden(z))} Std.</td></tr>`).join("")}
+      <tr><td colspan="2"><b>Arbeitszeit gesamt</b></td><td class="r"><b>${zahlDE(d.stunden_gesamt)} Std.</b></td></tr>
+      ${d.fahrzeit_std ? `<tr><td colspan="2">Fahrzeit hin und zurück${fahrtMinuten(d).angenommen ? " (Rückfahrt wie Hinfahrt)" : ""}</td><td class="r">${zahlDE(d.fahrzeit_std)} Std.</td></tr>` : ""}</table>
     <p style="margin-top:10px;white-space:pre-wrap">${esc(d.taetigkeiten)}</p>
     ${d.material.length ? `<p><b>Material:</b> ${d.material.map(m => `${zahlDE(m.menge)} ${esc(m.einheit)} ${esc(m.text)}`).join(" · ")}</p>` : ""}
     ${d.anfahrt || d.maschinen.length ? `<p>${[d.anfahrt ? "Anfahrt" : "", ...d.maschinen.map(m => m.name)].filter(Boolean).map(esc).join(" · ")}</p>` : ""}
+    ${d.offene_arbeiten?.trim() ? `<p style="white-space:pre-wrap"><b>Noch offen:</b> ${esc(d.offene_arbeiten.trim())}</p>` : ""}
     ${d.bemerkung ? `<p><b>Bemerkung:</b> ${esc(d.bemerkung)}</p>` : ""}
     ${N.fotos.length ? `<p class="hinweis">${N.fotos.length} Foto(s)</p>` : ""}</div>`;
 }
@@ -422,23 +756,36 @@ function ansicht() {
       `<p style="color:#8a6100;font-weight:600">Noch nicht in OneDrive gespeichert!</p>`}</div>
   ${zusammenfassung()}
   ${N.fotos.length ? `<div class="karte"><h2>Fotos</h2><div class="fotos" id="fotos"></div></div>` : ""}
+  ${N.daten.interne_notiz?.trim() || N.daten.erinnerungen?.length ? `<div class="karte intern"><h2>🔒 Nur für mich</h2>
+    ${N.daten.interne_notiz?.trim() ? `<p style="white-space:pre-wrap;margin-top:0">${esc(N.daten.interne_notiz.trim())}</p>` : ""}<div id="erinnerungen"></div></div>` : ""}
   ${N.gespeichert ? `<button class="btn gefahr voll" onclick="vomHandyEntfernen()">Vom Handy entfernen</button>` : ""}`;
-  fotosZeichnen(true);
+  fotosZeichnen(true); erinnerungenZeichnen(true);
   unten(`<button class="btn ${N.gespeichert ? "" : "haupt"}" onclick="teilen()">${N.gespeichert ? "Nochmal speichern / teilen" : "☁︎ In OneDrive speichern"}</button>
          <button class="btn" onclick="pdfAnsehen()">PDF</button>`);
 }
 const pdfName = () => `Arbeitsnachweis_${N.daten.datum}_${(N.daten.baustelle?.nr || N.daten.kunde?.nr || "neu")}_${N.id.slice(-6)}.pdf`;
+function internDatei() {
+  const d = N.daten, notiz = (d.interne_notiz || "").trim(), er = (d.erinnerungen || []).filter(e => e.text?.trim());
+  if (!notiz && !er.length) return null;
+  const json = JSON.stringify({format: "volta-nachweis-intern/1", id: N.id, interne_notiz: notiz, erinnerungen: er}, null, 1);
+  return new File([json], pdfName().replace(/\.pdf$/, "_intern.json"), {type: "application/json"});
+}
 async function teilen() {
-  const datei = new File([N.pdf], pdfName(), {type: "application/pdf"});
-  if (navigator.canShare && navigator.canShare({files: [datei]})) {
+  const datei = new File([N.pdf], pdfName(), {type: "application/pdf"}), intern = internDatei();
+  let dateien = intern ? [datei, intern] : [datei];
+  if (intern && !(navigator.canShare && navigator.canShare({files: dateien}))) {
+    dateien = [datei];
+    toast("Die interne Notiz konnte nicht mitgeschickt werden – sie bleibt auf dem Handy.", true);
+  }
+  if (navigator.canShare && navigator.canShare({files: dateien})) {
     try {
-      await navigator.share({files: [datei], title: pdfName()});
+      await navigator.share({files: dateien, title: pdfName()});
       if (!N.gespeichert && confirm("Wurde der Nachweis in OneDrive › Volta › Eingang › Arbeitsnachweise gesichert?")) {
         N.gespeichert = new Date().toISOString(); await nachweisSpeichern(N); ansicht();
       }
     } catch (e) { if (e.name !== "AbortError") toast("Teilen fehlgeschlagen: " + e.message, true); }
   } else {
-    const a = document.createElement("a"); a.href = URL.createObjectURL(datei); a.download = pdfName(); document.body.appendChild(a); a.click(); a.remove();
+    for (const f of dateien) { const a = document.createElement("a"); a.href = URL.createObjectURL(f); a.download = f.name; document.body.appendChild(a); a.click(); a.remove(); }
     if (!N.gespeichert && confirm("PDF heruntergeladen. Liegt es jetzt in OneDrive › Volta › Eingang › Arbeitsnachweise?")) {
       N.gespeichert = new Date().toISOString(); await nachweisSpeichern(N); ansicht();
     }
@@ -544,9 +891,11 @@ async function pdfErstellen() {
   const daten = {
     format: "volta-arbeitsnachweis/1", id: N.id, app_version: APP_VERSION, abgeschlossen: new Date().toISOString(),
     datum: d.datum, kunde: d.kunde, baustelle: d.baustelle, monteur: d.monteur || EINST.monteur || "",
-    zeiten: d.zeiten.map(z => ({von: z.von, bis: z.bis, pause: zahl(z.pause), art: z.art, wer: z.wer, stunden: Math.round(stunden(z) * 100) / 100})),
+    zeiten: d.zeiten.map(z => ({von: z.von, bis: z.bis, pause: zahl(z.pause), art: z.art, wer: z.wer, stunden: Math.round(stunden(z) * 100) / 100,
+                                ...(z.text?.trim() ? {text: z.text.trim()} : {})})),
     stunden_gesamt: d.stunden_gesamt, taetigkeiten: d.taetigkeiten.trim(), material: d.material,
-    maschinen: d.maschinen, anfahrt: !!d.anfahrt, bemerkung: d.bemerkung.trim(), kopie_an_kunde: !!d.kopie_an_kunde,
+    fahrzeit: (f => ({hin_min: f.hin, rueck_min: f.rueck, rueck_angenommen: f.angenommen, stunden: d.fahrzeit_std || 0}))(fahrtMinuten(d)),
+    maschinen: d.maschinen, anfahrt: !!d.anfahrt, offene_arbeiten: (d.offene_arbeiten || "").trim(), bemerkung: d.bemerkung.trim(), kopie_an_kunde: !!d.kopie_an_kunde,
     unterschrift: u.art === "kunde" ? {art: "kunde", name: u.name, zeit: u.zeit, sha256: await sha256(sigBytes)} : {art: "ohne", grund: u.grund, zeit: u.zeit},
     fotos: await Promise.all(N.fotos.map(async (f, i) => ({nr: i + 1, titel: f.titel || "", sha256: await sha256(fotoBytes[i])}))),
   };
@@ -582,11 +931,15 @@ async function pdfErstellen() {
   for (const z of daten.zeiten) {
     platz(14);
     p.text(L, p.y, z.wer || "", 10); p.text(L + 170, p.y, z.von, 10); p.text(L + 230, p.y, z.bis, 10);
-    p.text(L + 285, p.y, z.pause ? z.pause + " Min." : "–", 10); p.text(L + 340, p.y, z.art === "fach" ? "Fachstunde" : "Montage", 10);
+    p.text(L + 285, p.y, z.pause ? z.pause + " Min." : "–", 10); p.text(L + 340, p.y, ARTEN[z.art || "monteur"], 10);
     p.textRechts(R, p.y, z.stunden.toFixed(2).replace(".", ","), 10); p.y += 14;
+    if (z.text) for (const zz of umbrechen(z.text, R - L - 180, 8.5)) { platz(11); p.text(L + 170, p.y - 3, zz, 8.5, false, GRAU); p.y += 11; }
   }
-  p.linie(L + 340, p.y - 8, R, p.y - 8, 0.5, GRAU);
-  p.text(L + 340, p.y + 2, "Gesamt", 10, true); p.textRechts(R, p.y + 2, d.stunden_gesamt.toFixed(2).replace(".", ",") + " Std.", 10, true); p.y += 16;
+  p.linie(L + 285, p.y - 8, R, p.y - 8, 0.5, GRAU);
+  p.text(L + 285, p.y + 2, "Arbeitszeit gesamt", 10, true); p.textRechts(R, p.y + 2, d.stunden_gesamt.toFixed(2).replace(".", ",") + " Std.", 10, true); p.y += 16;
+  if (daten.fahrzeit.stunden) {
+    p.text(L + 285, p.y, "Fahrzeit hin + zurück", 10); p.textRechts(R, p.y, daten.fahrzeit.stunden.toFixed(2).replace(".", ",") + " Std.", 10); p.y += 14;
+  }
 
   ueberschrift("Ausgeführte Arbeiten");
   for (const z of umbrechen(daten.taetigkeiten, R - L, 10)) { platz(13); p.text(L, p.y, z, 10); p.y += 13; }
@@ -601,13 +954,15 @@ async function pdfErstellen() {
   if (daten.anfahrt || daten.maschinen.length) {
     ueberschrift("Anfahrt und Maschinen");
     if (daten.anfahrt) { platz(13); p.text(L, p.y, "Anfahrt: 1 Einsatztag", 10); p.y += 13; }
+    if (daten.fahrzeit.stunden) { platz(13); p.text(L, p.y, `Fahrzeit: hin ${daten.fahrzeit.hin_min} Min., zurück ${daten.fahrzeit.rueck_min} Min.${daten.fahrzeit.rueck_angenommen ? " (Rückfahrt wie Hinfahrt angesetzt)" : ""}`, 10); p.y += 13; }
     for (const m of daten.maschinen) { platz(13); p.text(L, p.y, `${m.name}: eingesetzt (1 Tag)`, 10); p.y += 13; }
   }
+  if (daten.offene_arbeiten) { ueberschrift("Noch offene Arbeiten"); for (const z of umbrechen(daten.offene_arbeiten, R - L, 10)) { platz(13); p.text(L, p.y, z, 10); p.y += 13; } }
   if (daten.bemerkung) { ueberschrift("Bemerkungen"); for (const z of umbrechen(daten.bemerkung, R - L, 10)) { platz(13); p.text(L, p.y, z, 10); p.y += 13; } }
   if (daten.fotos.length) { platz(20); p.y += 6; p.text(L, p.y, `Fotos: ${daten.fotos.length} (folgende Seite${daten.fotos.length > 2 ? "n" : ""})`, 9, false, GRAU); p.y += 8; }
 
   // Unterschrift
-  platz(150); p.y += 14;
+  platz(u.art === "kunde" ? 150 : 50); p.y += 14;
   p.text(L, p.y, "Bestätigung des Kunden", 11, true, BLAU); p.y += 6; p.linie(L, p.y, R, p.y, 0.6, BLAU); p.y += 14;
   if (u.art === "kunde") {
     p.text(L, p.y, "Die oben aufgeführten Arbeiten und Zeiten werden bestätigt.", 9.5); p.y += 8;
