@@ -1,0 +1,638 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="Nachweis">
+<meta name="theme-color" content="#1F3A5F">
+<meta name="robots" content="noindex, nofollow">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-180.png">
+<title>Arbeitsnachweis</title>
+<style>
+  :root { --blau:#1F3A5F; --rand:#d9dee6; --grau:#5b6878; --rot:#b3261e; --gruen:#2d7a4a; }
+  * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  body { margin:0; font:16px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", Arial, sans-serif; background:#f2f4f7; color:#1d2633; }
+  header { position:sticky; top:0; z-index:5; background:var(--blau); color:#fff; padding:calc(env(safe-area-inset-top) + 10px) 14px 10px; display:flex; align-items:center; gap:10px; }
+  header h1 { font-size:18px; margin:0; flex:1; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  header button { background:rgba(255,255,255,.15); color:#fff; border:0; border-radius:8px; padding:7px 11px; font-size:15px; }
+  main { padding:12px 12px calc(env(safe-area-inset-bottom) + 90px); max-width:720px; margin:0 auto; }
+  .karte { background:#fff; border:1px solid var(--rand); border-radius:12px; padding:12px; margin-bottom:12px; }
+  .karte h2 { font-size:15px; margin:0 0 8px; color:var(--blau); display:flex; justify-content:space-between; align-items:center; }
+  label { display:block; font-size:13px; color:var(--grau); margin:8px 0 3px; }
+  input, select, textarea { width:100%; font-size:16px; padding:9px 10px; border:1px solid var(--rand); border-radius:8px; background:#fff; color:inherit; font-family:inherit; }
+  textarea { min-height:90px; resize:vertical; }
+  .reihe { display:flex; gap:8px; } .reihe > * { flex:1; min-width:0; }
+  .btn { display:inline-flex; align-items:center; justify-content:center; gap:6px; border:0; border-radius:10px; padding:11px 14px; font-size:16px; font-weight:600; background:#e8edf3; color:var(--blau); }
+  .btn.haupt { background:var(--blau); color:#fff; } .btn.gefahr { background:#fde2e1; color:var(--rot); } .btn.gruen { background:var(--gruen); color:#fff; }
+  .btn.voll { width:100%; } .btn.klein { padding:6px 10px; font-size:14px; }
+  .btn:disabled { opacity:.45; }
+  .unten { position:fixed; left:0; right:0; bottom:0; background:#fff; border-top:1px solid var(--rand); padding:10px 12px calc(env(safe-area-inset-bottom) + 10px); display:flex; gap:8px; z-index:5; }
+  .unten .btn { flex:1; }
+  .eintrag { display:flex; justify-content:space-between; gap:10px; padding:11px 2px; border-top:1px solid #eef1f5; }
+  .eintrag:first-of-type { border-top:0; }
+  .eintrag .t1 { font-weight:600; } .eintrag .t2 { font-size:13px; color:var(--grau); }
+  .badge { font-size:12px; padding:2px 8px; border-radius:9px; font-weight:600; white-space:nowrap; align-self:center; }
+  .b-entwurf { background:#eee; color:#555; } .b-fertig { background:#fff3cd; color:#8a6100; } .b-gespeichert { background:#e3f4e8; color:var(--gruen); }
+  .zeile { border:1px solid #eef1f5; border-radius:10px; padding:8px; margin-bottom:8px; position:relative; }
+  .weg { position:absolute; right:6px; top:4px; background:none; border:0; color:var(--rot); font-size:22px; line-height:1; padding:2px 6px; }
+  .hinweis { font-size:13px; color:var(--grau); }
+  .summe { font-weight:700; text-align:right; margin-top:4px; }
+  .check { display:flex; align-items:center; gap:10px; padding:8px 0; font-size:16px; color:inherit; margin:0; }
+  .check input { width:24px; height:24px; flex:none; }
+  .fotos { display:grid; grid-template-columns:repeat(auto-fill, minmax(140px, 1fr)); gap:8px; }
+  .foto { position:relative; } .foto img { width:100%; aspect-ratio:4/3; object-fit:cover; border-radius:8px; display:block; }
+  .foto input { margin-top:4px; font-size:14px; padding:6px 8px; }
+  .foto .weg { background:rgba(255,255,255,.85); border-radius:50%; top:4px; right:4px; }
+  #sig { width:100%; height:220px; border:2px dashed #b9c3d0; border-radius:10px; background:#fff; touch-action:none; display:block; }
+  .lesen p { margin:4px 0; } .lesen table { width:100%; border-collapse:collapse; font-size:14px; } .lesen td { padding:3px 4px; border-bottom:1px solid #eef1f5; vertical-align:top; }
+  .r { text-align:right; }
+  #toast { position:fixed; left:12px; right:12px; bottom:calc(env(safe-area-inset-bottom) + 84px); background:#1d2633; color:#fff; padding:12px 14px; border-radius:10px; display:none; z-index:20; font-size:15px; }
+  #toast.fehler { background:var(--rot); }
+  .such { position:relative; } .such .vorschlaege { position:absolute; left:0; right:0; top:100%; background:#fff; border:1px solid var(--rand); border-radius:8px; z-index:4; max-height:260px; overflow:auto; box-shadow:0 6px 18px rgba(0,0,0,.12); }
+  .such .vorschlaege div { padding:10px; border-top:1px solid #eef1f5; } .such .vorschlaege div:first-child { border-top:0; }
+  .leer { text-align:center; color:var(--grau); padding:24px 8px; }
+  .gesperrt { background:#f7f9fb; }
+</style>
+</head>
+<body>
+<header><h1 id="titel">Arbeitsnachweise</h1><span id="kopfKnoepfe"></span></header>
+<main id="haupt"></main>
+<div class="unten" id="unten" style="display:none"></div>
+<div id="toast"></div>
+<input type="file" id="fotoInput" accept="image/*" multiple style="display:none">
+<input type="file" id="stammInput" accept=".json,application/json" style="display:none">
+
+<script>
+"use strict";
+const APP_VERSION = "1.0";
+/* ============================================================ Hilfen */
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const heute = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`; };
+const jetztZeit = () => { const d = new Date(); return `${String(d.getHours()).padStart(2,"0")}:${String(Math.floor(d.getMinutes()/15)*15).padStart(2,"0")}`; };
+const datumDE = iso => iso ? iso.slice(0,10).split("-").reverse().join(".") : "";
+const zahl = v => { const n = parseFloat(String(v ?? "").replace(",", ".")); return isNaN(n) ? 0 : n; };
+const zahlDE = n => String(Math.round(n * 100) / 100).replace(".", ",");
+function toast(t, fehler = false) {
+  const el = $("#toast"); el.textContent = t; el.className = fehler ? "fehler" : ""; el.style.display = "block";
+  clearTimeout(el._t); el._t = setTimeout(() => el.style.display = "none", fehler ? 7000 : 3500);
+}
+function stunden(z) {
+  if (!z.von || !z.bis) return 0;
+  const [a, b] = [z.von, z.bis].map(t => { const [h, m] = t.split(":").map(Number); return h * 60 + m; });
+  let min = b - a; if (min < 0) min += 24 * 60;
+  return Math.max(0, (min - zahl(z.pause)) / 60);
+}
+async function sha256(daten) {
+  const buf = typeof daten === "string" ? new TextEncoder().encode(daten) : daten;
+  const h = await crypto.subtle.digest("SHA-256", buf);
+  return [...new Uint8Array(h)].map(b => b.toString(16).padStart(2, "0")).join("");
+}
+
+/* ============================================================ Speicher (IndexedDB, nur auf diesem Handy) */
+let DB;
+function dbOeffnen() {
+  return new Promise((ok, fehler) => {
+    const r = indexedDB.open("volta-nachweise", 1);
+    r.onupgradeneeded = () => { r.result.createObjectStore("nachweise", {keyPath: "id"}); r.result.createObjectStore("meta"); };
+    r.onsuccess = () => { DB = r.result; ok(); };
+    r.onerror = () => fehler(r.error);
+  });
+}
+function tx(store, modus, fn) {
+  return new Promise((ok, fehler) => {
+    const t = DB.transaction(store, modus), s = t.objectStore(store);
+    const r = fn(s); t.oncomplete = () => ok(r && r.result); t.onerror = () => fehler(t.error);
+  });
+}
+const alleNachweise = () => tx("nachweise", "readonly", s => s.getAll());
+const nachweisLaden = id => tx("nachweise", "readonly", s => s.get(id));
+const nachweisSpeichern = n => tx("nachweise", "readwrite", s => s.put(n));
+const nachweisLoeschen = id => tx("nachweise", "readwrite", s => s.delete(id));
+const metaLaden = k => tx("meta", "readonly", s => s.get(k));
+const metaSpeichern = (k, v) => tx("meta", "readwrite", s => s.put(v, k));
+
+let STAMM = null, EINST = {monteur: ""}, N = null, speicherTimer = null;
+
+/* ============================================================ Start */
+async function start() {
+  try { await dbOeffnen(); } catch (e) { $("#haupt").innerHTML = `<div class="karte">Speicher nicht verfügbar: ${esc(e.message)}. Bitte nicht im privaten Modus öffnen.</div>`; return; }
+  STAMM = await metaLaden("stamm") || null;
+  EINST = await metaLaden("einstellungen") || {monteur: STAMM?.monteur || ""};
+  if ("serviceWorker" in navigator && location.protocol === "https:") navigator.serviceWorker.register("sw.js").catch(() => {});
+  if (navigator.storage?.persist) navigator.storage.persist().catch(() => {});
+  window.addEventListener("hashchange", route);
+  route();
+}
+async function route() {
+  clearTimeout(speicherTimer);
+  if (N && N.status === "entwurf") await nachweisSpeichern(N);
+  const h = location.hash.slice(1);
+  if (h.startsWith("n/")) { N = await nachweisLaden(decodeURIComponent(h.slice(2))); if (!N) return (location.hash = ""); return N.status === "entwurf" ? editor() : ansicht(); }
+  if (h.startsWith("u/")) { N = await nachweisLaden(decodeURIComponent(h.slice(2))); if (!N || N.status !== "entwurf") return (location.hash = ""); return unterschrift(); }
+  if (h === "einstellungen") return einstellungen();
+  N = null; liste();
+}
+function kopf(titel, knoepfe = "") { $("#titel").textContent = titel; $("#kopfKnoepfe").innerHTML = knoepfe; }
+function unten(html) { const u = $("#unten"); u.innerHTML = html; u.style.display = html ? "flex" : "none"; }
+
+/* ============================================================ Liste */
+async function liste() {
+  kopf("Arbeitsnachweise", `<button onclick="location.hash='einstellungen'">⚙︎</button>`);
+  const alle = (await alleNachweise()).sort((a, b) => (b.daten.datum + b.id).localeCompare(a.daten.datum + a.id));
+  const status = n => n.status === "entwurf" ? ["Entwurf", "b-entwurf"] : n.gespeichert ? ["in OneDrive", "b-gespeichert"] : ["noch speichern!", "b-fertig"];
+  let h = "";
+  if (!STAMM) h += `<div class="karte"><h2>Erst einrichten</h2><p class="hinweis">Lade einmal die Kundenliste vom PC (Datei <b>volta_stamm.json</b> im OneDrive-Ordner <b>Volta › System › handy_stamm</b>). Sie bleibt nur auf diesem Handy.</p><button class="btn haupt voll" onclick="$('#stammInput').click()">Kundenliste laden</button></div>`;
+  h += `<div class="karte">${alle.length ? alle.map(n => { const [t, c] = status(n); return `
+    <div class="eintrag" onclick="location.hash='n/${encodeURIComponent(n.id)}'">
+      <div><div class="t1">${esc(datumDE(n.daten.datum))} · ${esc(n.daten.kunde?.name || "ohne Kunde")}</div>
+      <div class="t2">${esc(n.daten.baustelle?.name || "")}${n.daten.stunden_gesamt ? " · " + zahlDE(n.daten.stunden_gesamt) + " Std." : ""}</div></div>
+      <span class="badge ${c}">${t}</span></div>`; }).join("") : `<div class="leer">Noch keine Arbeitsnachweise.</div>`}</div>`;
+  $("#haupt").innerHTML = h;
+  unten(`<button class="btn haupt" onclick="neuerNachweis()">＋ Neuer Arbeitsnachweis</button>`);
+}
+async function neuerNachweis() {
+  const d = new Date(), p = n => String(n).padStart(2, "0");
+  const id = `NW-${d.getFullYear()}${p(d.getMonth()+1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`;
+  const n = {id, status: "entwurf", angelegt: d.toISOString(), fotos: [], unterschrift: null,
+    daten: {datum: heute(), kunde: null, baustelle: null, monteur: EINST.monteur || "",
+            zeiten: [{von: jetztZeit(), bis: "", pause: 0, art: "monteur", wer: EINST.monteur || ""}],
+            taetigkeiten: "", material: [], maschinen: [], anfahrt: true, bemerkung: "", kopie_an_kunde: false}};
+  await nachweisSpeichern(n); location.hash = "n/" + encodeURIComponent(id);
+}
+
+/* ============================================================ Einstellungen / Kundenliste */
+function einstellungen() {
+  kopf("Einstellungen", `<button onclick="location.hash=''">Fertig</button>`);
+  $("#haupt").innerHTML = `
+  <div class="karte"><h2>Monteur</h2><label>Dein Name (steht auf dem Nachweis)</label><input id="monteur" value="${esc(EINST.monteur)}"></div>
+  <div class="karte"><h2>Kundenliste</h2>
+    <p class="hinweis">${STAMM ? `Stand ${esc(datumDE(STAMM.stand))}: ${STAMM.kunden.length} Kunden. Liegt nur auf diesem Handy.` : "Noch nicht geladen."}</p>
+    <p class="hinweis">Datei: OneDrive › Arbeit › Volta › System › handy_stamm › <b>volta_stamm.json</b>. Der PC aktualisiert sie bei jedem Lauf – neu laden, wenn ein Kunde fehlt.</p>
+    <button class="btn haupt voll" onclick="$('#stammInput').click()">Kundenliste laden / aktualisieren</button></div>
+  <div class="karte"><h2>So kommt der Nachweis auf den PC</h2>
+    <p class="hinweis">Nach der Unterschrift „In OneDrive speichern“ tippen → <b>In Dateien sichern</b> → OneDrive › Arbeit › Volta › Eingang › <b>Arbeitsnachweise</b>. Der PC sortiert ihn beim nächsten Lauf in den Baustellenordner ein.</p>
+    <p class="hinweis">App-Version ${APP_VERSION}</p></div>`;
+  $("#monteur").oninput = async e => { EINST.monteur = e.target.value.trim(); await metaSpeichern("einstellungen", EINST); };
+  unten("");
+}
+$("#stammInput").onchange = async e => {
+  const f = e.target.files[0]; e.target.value = "";
+  if (!f) return;
+  try {
+    const s = JSON.parse(await f.text());
+    if (s.format !== "volta-stamm/1" || !Array.isArray(s.kunden)) throw new Error("Das ist keine Volta-Kundenliste.");
+    STAMM = s; await metaSpeichern("stamm", s);
+    if (!EINST.monteur && s.monteur) { EINST.monteur = s.monteur; await metaSpeichern("einstellungen", EINST); }
+    toast(`Kundenliste geladen: ${s.kunden.length} Kunden.`); route();
+  } catch (err) { toast("Nicht geladen: " + err.message, true); }
+};
+
+/* ============================================================ Editor */
+function editor() {
+  const d = N.daten;
+  kopf("Arbeitsnachweis", `<button onclick="location.hash=''">‹ Liste</button>`);
+  const maschinen = STAMM?.maschinen || [];
+  $("#haupt").innerHTML = `
+  <div class="karte"><h2>Kunde und Baustelle</h2>
+    <label>Datum</label><input type="date" id="datum" value="${esc(d.datum)}">
+    <label>Kunde</label><div class="such"><input id="kundeSuche" autocomplete="off" placeholder="Name suchen …" value="${esc(d.kunde?.name || "")}"><div class="vorschlaege" id="kundeListe" style="display:none"></div></div>
+    <div id="kundeInfo" class="hinweis" style="margin-top:4px"></div>
+    <div id="baustelleBox"></div>
+  </div>
+  <div class="karte"><h2>Arbeitszeiten <span id="stdGesamt" class="hinweis"></span></h2><div id="zeiten"></div>
+    <button class="btn klein" onclick="zeitPlus()">＋ Zeit / weitere Person</button></div>
+  <div class="karte"><h2>Ausgeführte Arbeiten</h2><textarea id="taetigkeiten" placeholder="z. B. Leitungen Küche verlegt, 6 Dosen gesetzt, UV verdrahtet">${esc(d.taetigkeiten)}</textarea></div>
+  <div class="karte"><h2>Verbautes Material</h2><div id="material"></div><button class="btn klein" onclick="materialPlus()">＋ Material</button></div>
+  <div class="karte"><h2>Anfahrt und Maschinen</h2>
+    <label class="check"><input type="checkbox" id="anfahrt" ${d.anfahrt ? "checked" : ""}> Anfahrt heute (Einsatztag)</label>
+    ${maschinen.length ? maschinen.map((m, i) => `<label class="check"><input type="checkbox" class="maschine" data-name="${esc(m.name)}" ${d.maschinen.some(x => x.name === m.name) ? "checked" : ""}> ${esc(m.name)} eingesetzt</label>`).join("") : `<p class="hinweis">Maschinenliste kommt mit der Kundenliste vom PC.</p>`}
+  </div>
+  <div class="karte"><h2>Fotos <button class="btn klein" onclick="$('#fotoInput').click()">📷 Foto</button></h2><div class="fotos" id="fotos"></div></div>
+  <div class="karte"><h2>Bemerkungen</h2><textarea id="bemerkung" placeholder="z. B. Mängel, Wünsche des Kunden, offene Punkte">${esc(d.bemerkung)}</textarea>
+    <label class="check" style="margin-top:8px"><input type="checkbox" id="kopie" ${d.kopie_an_kunde ? "checked" : ""}> Kopie an Kunden (Mail-Entwurf am PC)</label>
+    <p class="hinweis" style="margin:0">Standard: aus. Nur einschalten, wenn der Kunde den Nachweis ausdrücklich bekommen soll.</p></div>
+  <button class="btn gefahr voll" onclick="entwurfLoeschen()">Entwurf löschen</button>`;
+  unten(`<button class="btn haupt" onclick="zurUnterschrift()">Weiter zur Unterschrift ›</button>`);
+
+  const bind = (id, feld, ev = "input", wert = e => e.target.value) => $("#" + id).addEventListener(ev, e => { d[feld] = wert(e); merken(); });
+  bind("datum", "datum"); bind("taetigkeiten", "taetigkeiten"); bind("bemerkung", "bemerkung");
+  bind("anfahrt", "anfahrt", "change", e => e.target.checked); bind("kopie", "kopie_an_kunde", "change", e => e.target.checked);
+  document.querySelectorAll(".maschine").forEach(c => c.onchange = () => {
+    d.maschinen = [...document.querySelectorAll(".maschine:checked")].map(x => ({name: x.dataset.name, tage: 1})); merken();
+  });
+  kundeSuche(); baustelleZeichnen(); zeitenZeichnen(); materialZeichnen(); fotosZeichnen();
+}
+function merken() {
+  N.daten.stunden_gesamt = Math.round(N.daten.zeiten.reduce((s, z) => s + stunden(z), 0) * 100) / 100;
+  clearTimeout(speicherTimer); speicherTimer = setTimeout(() => nachweisSpeichern(N), 400);
+}
+function kundeSuche() {
+  const inp = $("#kundeSuche"), liste = $("#kundeListe"), d = N.daten;
+  const info = () => $("#kundeInfo").innerHTML = d.kunde ? (d.kunde.nr ? [d.kunde.nr, d.kunde.adresse].filter(Boolean).map(esc).join(" · ") :`<b>Neuer Kunde</b> – wird am PC zugeordnet.`) : "";
+  info();
+  const zeigen = () => {
+    const q = inp.value.trim().toLowerCase();
+    const treffer = (STAMM?.kunden || []).filter(k => !q || (k.name + " " + k.nr).toLowerCase().includes(q)).slice(0, 12);
+    liste.innerHTML = treffer.map(k => `<div data-nr="${esc(k.nr)}"><b>${esc(k.name)}</b><br><span class="hinweis">${esc(k.nr)} · ${esc(k.adresse || "")}</span></div>`).join("")
+      + (q ? `<div data-neu="1">＋ „${esc(inp.value.trim())}“ als neuen Kunden</div>` : "");
+    liste.style.display = liste.innerHTML ? "block" : "none";
+    liste.querySelectorAll("div").forEach(el => el.onpointerdown = ev => {
+      ev.preventDefault();
+      if (el.dataset.neu) { d.kunde = {nr: null, name: inp.value.trim(), adresse: "", email: ""}; d.baustelle = {nr: null, name: ""}; }
+      else {
+        const k = STAMM.kunden.find(x => x.nr === el.dataset.nr);
+        d.kunde = {nr: k.nr, name: k.name, adresse: k.adresse || "", email: k.email || ""};
+        d.baustelle = k.baustellen?.length === 1 ? {nr: k.baustellen[0].nr, name: k.baustellen[0].name} : null;
+      }
+      inp.value = d.kunde.name; liste.style.display = "none"; info(); baustelleZeichnen(); merken();
+    });
+  };
+  inp.onfocus = zeigen; inp.oninput = () => { if (d.kunde && inp.value !== d.kunde.name) { d.kunde = null; d.baustelle = null; info(); baustelleZeichnen(); } zeigen(); };
+  inp.onblur = () => setTimeout(() => liste.style.display = "none", 150);
+}
+function baustelleZeichnen() {
+  const d = N.daten, box = $("#baustelleBox");
+  if (!d.kunde) { box.innerHTML = ""; return; }
+  const k = d.kunde.nr ? STAMM?.kunden.find(x => x.nr === d.kunde.nr) : null;
+  if (k && k.baustellen?.length) {
+    box.innerHTML = `<label>Baustelle</label><select id="baustelle"><option value="">– bitte wählen –</option>${k.baustellen.map(b => `<option value="${esc(b.nr)}" ${d.baustelle?.nr === b.nr ? "selected" : ""}>${esc(b.nr)} · ${esc(b.name)}</option>`).join("")}<option value="__neu" ${d.baustelle && !d.baustelle.nr ? "selected" : ""}>Neue Baustelle …</option></select>
+      <div id="neuB"></div>`;
+    const neuFeld = () => $("#neuB").innerHTML = d.baustelle && !d.baustelle.nr ? `<label>Name der neuen Baustelle</label><input id="bName" value="${esc(d.baustelle.name)}" placeholder="z. B. Neubau Garage">` : "";
+    const bindName = () => $("#bName")?.addEventListener("input", e => { d.baustelle.name = e.target.value; merken(); });
+    neuFeld(); bindName();
+    $("#baustelle").onchange = e => {
+      const v = e.target.value, b = k.baustellen.find(x => x.nr === v);
+      d.baustelle = v === "__neu" ? {nr: null, name: ""} : b ? {nr: b.nr, name: b.name} : null;
+      neuFeld(); bindName(); merken();
+    };
+  } else {
+    box.innerHTML = `<label>Baustelle / Objekt</label><input id="bName" value="${esc(d.baustelle?.name || "")}" placeholder="z. B. Einfamilienhaus">`;
+    $("#bName").oninput = e => { d.baustelle = {nr: null, name: e.target.value}; merken(); };
+  }
+}
+function zeitenZeichnen() {
+  const d = N.daten;
+  $("#zeiten").innerHTML = d.zeiten.map((z, i) => `
+    <div class="zeile">${d.zeiten.length > 1 ? `<button class="weg" data-i="${i}">×</button>` : ""}
+      <div class="reihe"><div><label>Beginn</label><input type="time" data-i="${i}" data-f="von" value="${esc(z.von)}"></div>
+        <div><label>Ende</label><input type="time" data-i="${i}" data-f="bis" value="${esc(z.bis)}"></div>
+        <div><label>Pause (Min.)</label><input inputmode="numeric" data-i="${i}" data-f="pause" value="${esc(z.pause || "")}"></div></div>
+      <div class="reihe"><div><label>Art</label><select data-i="${i}" data-f="art"><option value="monteur">Montage</option><option value="fach" ${z.art === "fach" ? "selected" : ""}>Fachstunde (Prüfen, Fehlersuche, Programmieren)</option></select></div>
+        <div><label>Wer</label><input data-i="${i}" data-f="wer" value="${esc(z.wer)}"></div></div>
+      <div class="summe" data-std="${i}">${zahlDE(stunden(z))} Std.</div></div>`).join("");
+  const gesamt = () => { merken(); $("#stdGesamt").textContent = `gesamt ${zahlDE(d.stunden_gesamt)} Std.`; };
+  $("#zeiten").querySelectorAll("input, select").forEach(el => el.oninput = el.onchange = () => {
+    const z = d.zeiten[el.dataset.i]; z[el.dataset.f] = el.dataset.f === "pause" ? zahl(el.value) : el.value;
+    $(`[data-std="${el.dataset.i}"]`).textContent = zahlDE(stunden(z)) + " Std."; gesamt();
+  });
+  $("#zeiten").querySelectorAll(".weg").forEach(b => b.onclick = () => { d.zeiten.splice(+b.dataset.i, 1); zeitenZeichnen(); });
+  gesamt();
+}
+function zeitPlus() { const l = N.daten.zeiten.at(-1) || {}; N.daten.zeiten.push({von: l.bis || "", bis: "", pause: 0, art: "monteur", wer: l.wer || EINST.monteur || ""}); zeitenZeichnen(); }
+function materialZeichnen() {
+  const d = N.daten;
+  $("#material").innerHTML = d.material.length ? d.material.map((m, i) => `
+    <div class="zeile"><button class="weg" data-i="${i}">×</button>
+      <div class="reihe" style="margin-right:26px"><div style="flex:0 0 70px"><label>Menge</label><input inputmode="decimal" data-i="${i}" data-f="menge" value="${esc(m.menge ? zahlDE(m.menge) : "")}"></div>
+        <div style="flex:0 0 80px"><label>Einheit</label><select data-i="${i}" data-f="einheit">${["Stk", "m", "psch.", "Set"].map(e => `<option ${m.einheit === e ? "selected" : ""}>${e}</option>`).join("")}</select></div></div>
+      <label>Artikel</label><input data-i="${i}" data-f="text" value="${esc(m.text)}" placeholder="z. B. NYM-J 3x1,5"></div>`).join("") : `<p class="hinweis" style="margin:0 0 8px">Optional – die Abrechnung läuft über die Materialrechnungen. Hier nur, was zum Abgleich hilft.</p>`;
+  $("#material").querySelectorAll("input, select").forEach(el => el.oninput = el.onchange = () => {
+    const m = d.material[el.dataset.i]; m[el.dataset.f] = el.dataset.f === "menge" ? zahl(el.value) : el.value; merken();
+  });
+  $("#material").querySelectorAll(".weg").forEach(b => b.onclick = () => { d.material.splice(+b.dataset.i, 1); materialZeichnen(); merken(); });
+}
+function materialPlus() { N.daten.material.push({menge: 1, einheit: "Stk", text: ""}); materialZeichnen(); merken(); }
+function fotosZeichnen(fest = false) {
+  const el = $("#fotos"); if (!el) return;
+  el.innerHTML = N.fotos.length ? N.fotos.map((f, i) => `<div class="foto"><img src="${URL.createObjectURL(f.blob)}" alt="">
+    ${fest ? `<div class="hinweis">${esc(f.titel)}</div>` : `<button class="weg" data-i="${i}">×</button><input data-i="${i}" value="${esc(f.titel)}" placeholder="Beschriftung">`}</div>`).join("") : `<p class="hinweis" style="margin:0">Noch keine Fotos.</p>`;
+  if (fest) return;
+  el.querySelectorAll("input").forEach(i => i.oninput = () => { N.fotos[i.dataset.i].titel = i.value; merken(); });
+  el.querySelectorAll(".weg").forEach(b => b.onclick = () => { if (confirm("Foto entfernen?")) { N.fotos.splice(+b.dataset.i, 1); fotosZeichnen(); merken(); } });
+}
+$("#fotoInput").onchange = async e => {
+  const dateien = [...e.target.files]; e.target.value = "";
+  for (const f of dateien) {
+    try { N.fotos.push({...(await bildVerkleinern(f, 1600, 0.72)), titel: ""}); }
+    catch (err) { toast("Foto nicht lesbar: " + err.message, true); }
+  }
+  fotosZeichnen(); merken();
+};
+async function bildVerkleinern(datei, max, qualitaet) {
+  const bmp = await createImageBitmap(datei);
+  const f = Math.min(1, max / Math.max(bmp.width, bmp.height));
+  const c = document.createElement("canvas"); c.width = Math.round(bmp.width * f); c.height = Math.round(bmp.height * f);
+  c.getContext("2d").drawImage(bmp, 0, 0, c.width, c.height);
+  const blob = await new Promise(ok => c.toBlob(ok, "image/jpeg", qualitaet));
+  return {blob, w: c.width, h: c.height};
+}
+async function entwurfLoeschen() {
+  if (!confirm("Diesen Entwurf wirklich löschen?")) return;
+  await nachweisLoeschen(N.id); N = null; location.hash = "";
+}
+function pruefen() {
+  const d = N.daten, f = [];
+  if (!d.datum) f.push("Datum");
+  if (!d.kunde?.name) f.push("Kunde");
+  if (!d.baustelle || (!d.baustelle.nr && !d.baustelle.name)) f.push("Baustelle");
+  if (!d.zeiten.some(z => stunden(z) > 0)) f.push("Arbeitszeit (Beginn und Ende)");
+  if (!d.taetigkeiten.trim()) f.push("Ausgeführte Arbeiten");
+  return f;
+}
+async function zurUnterschrift() {
+  const f = pruefen();
+  if (f.length) return toast("Bitte noch ausfüllen: " + f.join(", "), true);
+  N.daten.zeiten = N.daten.zeiten.filter(z => stunden(z) > 0);
+  N.daten.material = N.daten.material.filter(m => m.text.trim());
+  merken(); await nachweisSpeichern(N);
+  location.hash = "u/" + encodeURIComponent(N.id);
+}
+
+/* ============================================================ Zusammenfassung (für Kunde und Ansicht) */
+function zusammenfassung() {
+  const d = N.daten;
+  return `<div class="karte lesen">
+    <p><b>${esc(datumDE(d.datum))}</b> · ${esc(d.kunde?.name)}${d.baustelle?.name ? " · " + esc(d.baustelle.name) : ""}</p>
+    <table>${d.zeiten.map(z => `<tr><td>${esc(z.wer)}</td><td>${esc(z.von)}–${esc(z.bis)}${z.pause ? ` (${z.pause} Min. Pause)` : ""}</td><td class="r">${zahlDE(stunden(z))} Std.</td></tr>`).join("")}
+      <tr><td colspan="2"><b>Gesamt</b></td><td class="r"><b>${zahlDE(d.stunden_gesamt)} Std.</b></td></tr></table>
+    <p style="margin-top:10px;white-space:pre-wrap">${esc(d.taetigkeiten)}</p>
+    ${d.material.length ? `<p><b>Material:</b> ${d.material.map(m => `${zahlDE(m.menge)} ${esc(m.einheit)} ${esc(m.text)}`).join(" · ")}</p>` : ""}
+    ${d.anfahrt || d.maschinen.length ? `<p>${[d.anfahrt ? "Anfahrt" : "", ...d.maschinen.map(m => m.name)].filter(Boolean).map(esc).join(" · ")}</p>` : ""}
+    ${d.bemerkung ? `<p><b>Bemerkung:</b> ${esc(d.bemerkung)}</p>` : ""}
+    ${N.fotos.length ? `<p class="hinweis">${N.fotos.length} Foto(s)</p>` : ""}</div>`;
+}
+
+/* ============================================================ Unterschrift */
+let sigLeer = true;
+function unterschrift() {
+  kopf("Unterschrift", `<button onclick="location.hash='n/${encodeURIComponent(N.id)}'">‹ Ändern</button>`);
+  $("#haupt").innerHTML = zusammenfassung() + `
+  <div class="karte"><h2>Unterschrift Kunde <button class="btn klein" id="sigWeg">Löschen</button></h2>
+    <p class="hinweis" style="margin-top:0">Mit der Unterschrift bestätigt der Kunde die oben aufgeführten Arbeiten und Zeiten.</p>
+    <canvas id="sig"></canvas>
+    <label>Name in Druckbuchstaben</label><input id="sigName" autocomplete="off" value="${esc(N.daten.kunde?.nr ? N.daten.kunde.name : N.daten.kunde?.name || "")}"></div>
+  <div class="karte"><h2>Kunde nicht da?</h2><label>Grund (statt Unterschrift)</label><input id="ohneGrund" placeholder="z. B. Kunde nicht anwesend, Schlüssel hinterlegt"></div>`;
+  unten(`<button class="btn gruen" id="abschliessen">✓ Abschließen</button>`);
+  const c = $("#sig"), ctx = c.getContext("2d");
+  const groesse = () => { const r = c.getBoundingClientRect(), s = window.devicePixelRatio || 1; c.width = r.width * s; c.height = r.height * s; ctx.setTransform(s, 0, 0, s, 0, 0); ctx.lineWidth = 2.4; ctx.lineCap = ctx.lineJoin = "round"; ctx.strokeStyle = "#0b2a6b"; sigLeer = true; };
+  groesse();
+  let zeichnen = false, letzt = null;
+  const pos = e => { const r = c.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
+  c.onpointerdown = e => { zeichnen = true; letzt = pos(e); c.setPointerCapture(e.pointerId); ctx.beginPath(); ctx.arc(letzt[0], letzt[1], 1.1, 0, 7); ctx.fillStyle = ctx.strokeStyle; ctx.fill(); sigLeer = false; };
+  c.onpointermove = e => { if (!zeichnen) return; const p = pos(e); ctx.beginPath(); ctx.moveTo(...letzt); ctx.lineTo(...p); ctx.stroke(); letzt = p; sigLeer = false; };
+  c.onpointerup = c.onpointercancel = () => zeichnen = false;
+  $("#sigWeg").onclick = () => groesse();
+  $("#abschliessen").onclick = abschliessen;
+}
+async function abschliessen() {
+  const name = $("#sigName").value.trim(), grund = $("#ohneGrund").value.trim();
+  if (sigLeer && !grund) return toast("Bitte unterschreiben lassen – oder einen Grund angeben, warum keine Unterschrift möglich ist.", true);
+  if (!sigLeer && !name) return toast("Bitte den Namen des Unterschreibenden eintragen.", true);
+  if (!confirm("Nachweis jetzt abschließen?\n\nDanach kann er nicht mehr geändert werden.")) return;
+  const btn = $("#abschliessen"); btn.disabled = true; btn.textContent = "Wird erstellt …";
+  try {
+    if (!sigLeer) {
+      const c = $("#sig"), w = document.createElement("canvas"); w.width = c.width; w.height = c.height;
+      const x = w.getContext("2d"); x.fillStyle = "#fff"; x.fillRect(0, 0, w.width, w.height); x.drawImage(c, 0, 0);
+      const blob = await new Promise(ok => w.toBlob(ok, "image/jpeg", 0.85));
+      N.unterschrift = {art: "kunde", name, zeit: new Date().toISOString(), blob, w: w.width, h: w.height};
+    } else N.unterschrift = {art: "ohne", grund, zeit: new Date().toISOString()};
+    await pdfErstellen();
+    N.status = "fertig"; N.abgeschlossen = new Date().toISOString();
+    await nachweisSpeichern(N);
+    location.hash = "n/" + encodeURIComponent(N.id);
+    setTimeout(() => toast("Abgeschlossen. Jetzt „In OneDrive speichern“ tippen."), 300);
+  } catch (e) { btn.disabled = false; btn.textContent = "✓ Abschließen"; toast("Fehler: " + e.message, true); }
+}
+
+/* ============================================================ Ansicht (abgeschlossen) */
+function ansicht() {
+  kopf("Arbeitsnachweis", `<button onclick="location.hash=''">‹ Liste</button>`);
+  const u = N.unterschrift;
+  $("#haupt").innerHTML = `
+  <div class="karte ${N.gespeichert ? "" : "gesperrt"}"><h2>${esc(N.id)}</h2>
+    <p class="hinweis" style="margin:0">Abgeschlossen ${esc(new Date(N.abgeschlossen).toLocaleString("de-DE"))} – nicht mehr änderbar.<br>
+    ${u.art === "kunde" ? `Unterschrieben von ${esc(u.name)}` : `Ohne Unterschrift: ${esc(u.grund)}`}<br>
+    Prüfsumme: <span style="font-family:monospace;font-size:11px;word-break:break-all">${esc(N.pruefsumme)}</span></p>
+    ${N.gespeichert ? `<p style="color:var(--gruen);font-weight:600">✓ In OneDrive gespeichert (${esc(new Date(N.gespeichert).toLocaleString("de-DE"))})</p>` :
+      `<p style="color:#8a6100;font-weight:600">Noch nicht in OneDrive gespeichert!</p>`}</div>
+  ${zusammenfassung()}
+  ${N.fotos.length ? `<div class="karte"><h2>Fotos</h2><div class="fotos" id="fotos"></div></div>` : ""}
+  ${N.gespeichert ? `<button class="btn gefahr voll" onclick="vomHandyEntfernen()">Vom Handy entfernen</button>` : ""}`;
+  fotosZeichnen(true);
+  unten(`<button class="btn ${N.gespeichert ? "" : "haupt"}" onclick="teilen()">${N.gespeichert ? "Nochmal speichern / teilen" : "☁︎ In OneDrive speichern"}</button>
+         <button class="btn" onclick="pdfAnsehen()">PDF</button>`);
+}
+const pdfName = () => `Arbeitsnachweis_${N.daten.datum}_${(N.daten.baustelle?.nr || N.daten.kunde?.nr || "neu")}_${N.id.slice(-6)}.pdf`;
+async function teilen() {
+  const datei = new File([N.pdf], pdfName(), {type: "application/pdf"});
+  if (navigator.canShare && navigator.canShare({files: [datei]})) {
+    try {
+      await navigator.share({files: [datei], title: pdfName()});
+      if (!N.gespeichert && confirm("Wurde der Nachweis in OneDrive › Volta › Eingang › Arbeitsnachweise gesichert?")) {
+        N.gespeichert = new Date().toISOString(); await nachweisSpeichern(N); ansicht();
+      }
+    } catch (e) { if (e.name !== "AbortError") toast("Teilen fehlgeschlagen: " + e.message, true); }
+  } else {
+    const a = document.createElement("a"); a.href = URL.createObjectURL(datei); a.download = pdfName(); document.body.appendChild(a); a.click(); a.remove();
+    if (!N.gespeichert && confirm("PDF heruntergeladen. Liegt es jetzt in OneDrive › Volta › Eingang › Arbeitsnachweise?")) {
+      N.gespeichert = new Date().toISOString(); await nachweisSpeichern(N); ansicht();
+    }
+  }
+}
+function pdfAnsehen() { window.open(URL.createObjectURL(new Blob([N.pdf], {type: "application/pdf"})), "_blank"); }
+async function vomHandyEntfernen() {
+  if (!confirm("Nachweis vom Handy entfernen?\n\nNur machen, wenn er sicher im OneDrive-Ordner liegt – auf dem Handy ist er danach weg.")) return;
+  await nachweisLoeschen(N.id); N = null; location.hash = "";
+}
+
+/* ============================================================ PDF (eigener kleiner Schreiber, keine Fremdbibliothek) */
+const WINANSI = {"€":0x80,"‚":0x82,"„":0x84,"…":0x85,"‘":0x91,"’":0x92,"“":0x93,"”":0x94,"•":0x95,"–":0x96,"—":0x97,"™":0x99};
+function ansi(s) {
+  let o = "";
+  for (const ch of String(s ?? "").normalize("NFC")) {
+    const c = ch.codePointAt(0);
+    if (c === 10 || c === 13) o += " ";
+    else if (c >= 32 && c < 127) o += ch;
+    else if (c >= 160 && c <= 255) o += ch;
+    else if (WINANSI[ch]) o += String.fromCharCode(WINANSI[ch]);
+    else o += "?";
+  }
+  return o;
+}
+const pdfStr = s => "(" + ansi(s).replace(/[\\()]/g, m => "\\" + m) + ")";
+function breite(s, gr, fett) {   // vorsichtige Schätzung der Helvetica-Breiten (eher zu breit)
+  let w = 0;
+  for (const ch of s) {
+    if (" il.,;:!|'".includes(ch)) w += .29; else if ("fjrtI()-".includes(ch)) w += .35;
+    else if ("mMW".includes(ch)) w += .9; else if (ch === "w") w += .78; else if (/[0-9]/.test(ch)) w += .56;
+    else if (/[A-ZÄÖÜ]/.test(ch)) w += .74; else if (/[a-zäöüß]/.test(ch)) w += .57; else w += .6;
+  }
+  return w * gr * (fett ? 1.07 : 1);
+}
+function umbrechen(text, maxB, gr, fett) {
+  const zeilen = [];
+  for (const absatz of String(text ?? "").split(/\r?\n/)) {
+    let z = "";
+    for (const wort of absatz.split(/\s+/)) {
+      if (!wort) continue;
+      const t = z ? z + " " + wort : wort;
+      if (breite(t, gr, fett) <= maxB) { z = t; continue; }
+      if (z) zeilen.push(z);
+      z = wort;
+      while (breite(z, gr, fett) > maxB) { let n = z.length; while (n > 1 && breite(z.slice(0, n), gr, fett) > maxB) n--; zeilen.push(z.slice(0, n)); z = z.slice(n); }
+    }
+    zeilen.push(z);
+  }
+  return zeilen;
+}
+class PdfSchreiber {
+  constructor() { this.objekte = []; this.seiten = []; this.bilder = []; this.y = 0; }
+  obj(inhalt) { this.objekte.push(inhalt); return this.objekte.length; }   // inhalt: String (Bytes 0-255) oder {kopf, daten:Uint8Array}
+  neueSeite() { this.ops = []; this.seiten.push(this.ops); this.y = 40; }
+  text(x, y, s, gr = 9.5, fett = false, farbe = "0.11 0.15 0.2") { this.ops.push(`BT ${farbe} rg /${fett ? "F2" : "F1"} ${gr} Tf ${x.toFixed(2)} ${(842 - y).toFixed(2)} Td ${pdfStr(s)} Tj ET`); }
+  textRechts(xr, y, s, gr = 9.5, fett = false, farbe) { this.text(xr - breite(ansi(s), gr, fett), y, s, gr, fett, farbe); }
+  linie(x1, y1, x2, y2, st = 0.5, farbe = "0.85 0.87 0.9") { this.ops.push(`${farbe} RG ${st} w ${x1} ${842 - y1} m ${x2} ${842 - y2} l S`); }
+  rechteck(x, y, w, h, farbe) { this.ops.push(`${farbe} rg ${x} ${842 - y - h} ${w} ${h} re f`); }
+  bild(nr, x, y, w, h) { this.ops.push(`q ${w.toFixed(2)} 0 0 ${h.toFixed(2)} ${x.toFixed(2)} ${(842 - y - h).toFixed(2)} cm /Im${nr} Do Q`); }
+  bildHinzu(bytes, w, h, extra = "") {
+    const nr = this.bilder.length + 1;
+    const o = this.obj({kopf: `<< /Type /XObject /Subtype /Image /Width ${w} /Height ${h} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode${extra} /Length ${bytes.length} >>`, daten: bytes});
+    this.bilder.push(o); return nr;
+  }
+  bauen(info, datenJson, pruefsumme) {
+    let bin = "";
+    for (const b of new TextEncoder().encode(datenJson)) bin += String.fromCharCode(b);
+    const datenB64 = btoa(bin);   // UTF-8-JSON als Base64 (reines ASCII im PDF)
+    const datenObj = this.obj({kopf: `<< /Type /VoltaNachweis /Pruefsumme (${pruefsumme}) /Length ${datenB64.length} >>`, daten: Uint8Array.from(datenB64, c => c.charCodeAt(0))});
+    const f1 = this.obj("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>");
+    const f2 = this.obj("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>");
+    const res = this.obj(`<< /Font << /F1 ${f1} 0 R /F2 ${f2} 0 R >> /XObject << ${this.bilder.map((o, i) => `/Im${i + 1} ${o} 0 R`).join(" ")} >> >>`);
+    const seitenNr = this.objekte.length + 1, kids = [];
+    this.obj(null); // Platzhalter Pages
+    for (const ops of this.seiten) {
+      const s = ops.join("\n"), b = Uint8Array.from(s, c => c.charCodeAt(0));
+      const inh = this.obj({kopf: `<< /Length ${b.length} >>`, daten: b});
+      kids.push(this.obj(`<< /Type /Page /Parent ${seitenNr} 0 R /MediaBox [0 0 595 842] /Resources ${res} 0 R /Contents ${inh} 0 R >>`));
+    }
+    this.objekte[seitenNr - 1] = `<< /Type /Pages /Kids [${kids.map(k => k + " 0 R").join(" ")}] /Count ${kids.length} >>`;
+    const katalog = this.obj(`<< /Type /Catalog /Pages ${seitenNr} 0 R /VoltaDaten ${datenObj} 0 R >>`);
+    const infoObj = this.obj(`<< /Title ${pdfStr(info.titel)} /Author ${pdfStr(info.autor)} /Subject ${pdfStr("Pruefsumme " + pruefsumme)} /Producer (Volta Arbeitsnachweis ${APP_VERSION}) >>`);
+    const teile = [], offs = []; let laenge = 0;
+    const add = x => { const b = typeof x === "string" ? Uint8Array.from(x, c => c.charCodeAt(0)) : x; teile.push(b); laenge += b.length; };
+    add("%PDF-1.4\n%\xE2\xE3\xCF\xD3\n");
+    this.objekte.forEach((o, i) => {
+      offs.push(laenge);
+      if (typeof o === "string") add(`${i + 1} 0 obj\n${o}\nendobj\n`);
+      else { add(`${i + 1} 0 obj\n${o.kopf}\nstream\n`); add(o.daten); add("\nendstream\nendobj\n"); }
+    });
+    const xref = laenge;
+    add(`xref\n0 ${this.objekte.length + 1}\n0000000000 65535 f \n` + offs.map(o => String(o).padStart(10, "0") + " 00000 n \n").join(""));
+    add(`trailer\n<< /Size ${this.objekte.length + 1} /Root ${katalog} 0 R /Info ${infoObj} 0 R >>\nstartxref\n${xref}\n%%EOF\n`);
+    return new Blob(teile, {type: "application/pdf"});
+  }
+}
+async function pdfErstellen() {
+  const d = N.daten, u = N.unterschrift, firma = STAMM?.firma || {};
+  // Daten für den PC (mit Prüfsummen der Bilder), exakt so in das PDF eingebettet
+  const fotoBytes = await Promise.all(N.fotos.map(async f => new Uint8Array(await f.blob.arrayBuffer())));
+  const sigBytes = u.blob ? new Uint8Array(await u.blob.arrayBuffer()) : null;
+  const daten = {
+    format: "volta-arbeitsnachweis/1", id: N.id, app_version: APP_VERSION, abgeschlossen: new Date().toISOString(),
+    datum: d.datum, kunde: d.kunde, baustelle: d.baustelle, monteur: d.monteur || EINST.monteur || "",
+    zeiten: d.zeiten.map(z => ({von: z.von, bis: z.bis, pause: zahl(z.pause), art: z.art, wer: z.wer, stunden: Math.round(stunden(z) * 100) / 100})),
+    stunden_gesamt: d.stunden_gesamt, taetigkeiten: d.taetigkeiten.trim(), material: d.material,
+    maschinen: d.maschinen, anfahrt: !!d.anfahrt, bemerkung: d.bemerkung.trim(), kopie_an_kunde: !!d.kopie_an_kunde,
+    unterschrift: u.art === "kunde" ? {art: "kunde", name: u.name, zeit: u.zeit, sha256: await sha256(sigBytes)} : {art: "ohne", grund: u.grund, zeit: u.zeit},
+    fotos: await Promise.all(N.fotos.map(async (f, i) => ({nr: i + 1, titel: f.titel || "", sha256: await sha256(fotoBytes[i])}))),
+  };
+  const json = JSON.stringify(daten);
+  const pruefsumme = await sha256(json);
+
+  const p = new PdfSchreiber(), L = 56, R = 539, BLAU = "0.12 0.23 0.37", GRAU = "0.36 0.41 0.47";
+  let seite = 0;
+  const kopfFuss = () => {
+    seite++;
+    p.text(L, 52, firma.name || "Volta", 18, true, BLAU);
+    if (firma.zusatz) p.text(L, 66, firma.zusatz, 8.5, false, GRAU);
+    [firma.strasse, [firma.plz, firma.ort].filter(Boolean).join(" "), firma.telefon ? "Tel. " + firma.telefon : "", firma.email].filter(Boolean)
+      .forEach((z, i) => p.textRechts(R, 44 + i * 11, z, 8, false, GRAU));
+    p.linie(L, 92, R, 92, 1.1, BLAU);
+    p.linie(L, 800, R, 800);
+    p.text(L, 812, `Arbeitsnachweis ${N.id} · Prüfsumme (SHA-256): ${pruefsumme}`, 6.5, false, GRAU);
+    p.textRechts(R, 824, `Seite ${seite}`, 7, false, GRAU);
+    p.y = 112;
+  };
+  const platz = h => { if (p.y + h > 785) { p.neueSeite(); kopfFuss(); } };
+  p.neueSeite(); kopfFuss();
+  p.text(L, p.y + 8, "Arbeitsnachweis", 17, true, BLAU); p.y += 30;
+  const info = [["Nachweis-Nr.", N.id], ["Datum", datumDE(d.datum)], ["Kunde", [d.kunde?.nr, d.kunde?.name].filter(Boolean).join(" · ")],
+                ["Anschrift", d.kunde?.adresse || ""], ["Baustelle", [d.baustelle?.nr, d.baustelle?.name].filter(Boolean).join(" · ")],
+                ["Monteur", daten.monteur]].filter(x => x[1]);
+  for (const [a, v] of info) { p.text(L, p.y, a, 8.5, false, GRAU); umbrechen(v, R - L - 90, 10).forEach((z, i) => p.text(L + 90, p.y + i * 12.5, z, 10)); p.y += 12.5 * Math.max(1, umbrechen(v, R - L - 90, 10).length) + 2; }
+  const ueberschrift = t => { platz(40); p.y += 10; p.text(L, p.y, t, 11, true, BLAU); p.y += 6; p.linie(L, p.y, R, p.y, 0.6, BLAU); p.y += 14; };
+
+  ueberschrift("Arbeitszeiten");
+  p.text(L, p.y, "Wer", 8.5, true, GRAU); p.text(L + 170, p.y, "Beginn", 8.5, true, GRAU); p.text(L + 230, p.y, "Ende", 8.5, true, GRAU);
+  p.text(L + 285, p.y, "Pause", 8.5, true, GRAU); p.text(L + 340, p.y, "Art", 8.5, true, GRAU); p.textRechts(R, p.y, "Stunden", 8.5, true, GRAU); p.y += 14;
+  for (const z of daten.zeiten) {
+    platz(14);
+    p.text(L, p.y, z.wer || "", 10); p.text(L + 170, p.y, z.von, 10); p.text(L + 230, p.y, z.bis, 10);
+    p.text(L + 285, p.y, z.pause ? z.pause + " Min." : "–", 10); p.text(L + 340, p.y, z.art === "fach" ? "Fachstunde" : "Montage", 10);
+    p.textRechts(R, p.y, z.stunden.toFixed(2).replace(".", ","), 10); p.y += 14;
+  }
+  p.linie(L + 340, p.y - 8, R, p.y - 8, 0.5, GRAU);
+  p.text(L + 340, p.y + 2, "Gesamt", 10, true); p.textRechts(R, p.y + 2, d.stunden_gesamt.toFixed(2).replace(".", ",") + " Std.", 10, true); p.y += 16;
+
+  ueberschrift("Ausgeführte Arbeiten");
+  for (const z of umbrechen(daten.taetigkeiten, R - L, 10)) { platz(13); p.text(L, p.y, z, 10); p.y += 13; }
+  if (daten.material.length) {
+    ueberschrift("Verbautes Material");
+    for (const m of daten.material) {
+      const zeilen = umbrechen(m.text, R - L - 90, 10); platz(13 * zeilen.length);
+      p.textRechts(L + 40, p.y, zahlDE(m.menge), 10); p.text(L + 48, p.y, m.einheit, 10);
+      zeilen.forEach((z, i) => p.text(L + 90, p.y + i * 13, z, 10)); p.y += 13 * zeilen.length + 2;
+    }
+  }
+  if (daten.anfahrt || daten.maschinen.length) {
+    ueberschrift("Anfahrt und Maschinen");
+    if (daten.anfahrt) { platz(13); p.text(L, p.y, "Anfahrt: 1 Einsatztag", 10); p.y += 13; }
+    for (const m of daten.maschinen) { platz(13); p.text(L, p.y, `${m.name}: eingesetzt (1 Tag)`, 10); p.y += 13; }
+  }
+  if (daten.bemerkung) { ueberschrift("Bemerkungen"); for (const z of umbrechen(daten.bemerkung, R - L, 10)) { platz(13); p.text(L, p.y, z, 10); p.y += 13; } }
+  if (daten.fotos.length) { platz(20); p.y += 6; p.text(L, p.y, `Fotos: ${daten.fotos.length} (folgende Seite${daten.fotos.length > 2 ? "n" : ""})`, 9, false, GRAU); p.y += 8; }
+
+  // Unterschrift
+  platz(150); p.y += 14;
+  p.text(L, p.y, "Bestätigung des Kunden", 11, true, BLAU); p.y += 6; p.linie(L, p.y, R, p.y, 0.6, BLAU); p.y += 14;
+  if (u.art === "kunde") {
+    p.text(L, p.y, "Die oben aufgeführten Arbeiten und Zeiten werden bestätigt.", 9.5); p.y += 8;
+    const nr = p.bildHinzu(sigBytes, u.w, u.h, " /VoltaUnterschrift true");
+    const h = 70, w = Math.min(260, h * u.w / u.h);
+    p.bild(nr, L, p.y, w, h); p.y += h + 2;
+    p.linie(L, p.y, L + 260, p.y, 0.6, "0 0 0"); p.y += 11;
+    p.text(L, p.y, `${u.name} · ${new Date(u.zeit).toLocaleString("de-DE", {dateStyle: "medium", timeStyle: "short"})} Uhr`, 9, false, GRAU); p.y += 12;
+  } else {
+    p.text(L, p.y, "Nicht vom Kunden unterschrieben. Grund: " + u.grund, 10); p.y += 14;
+  }
+
+  // Fotos: zwei je Seite
+  for (let i = 0; i < N.fotos.length; i++) {
+    if (i % 2 === 0) { p.neueSeite(); kopfFuss(); p.text(L, p.y, "Fotos", 11, true, BLAU); p.y += 14; }
+    const f = N.fotos[i], nr = p.bildHinzu(fotoBytes[i], f.w, f.h, ` /VoltaFoto ${i + 1}`);
+    const maxW = R - L, maxH = 300, s = Math.min(maxW / f.w, maxH / f.h);
+    p.bild(nr, L, p.y, f.w * s, f.h * s); p.y += f.h * s + 12;
+    p.text(L, p.y, `Foto ${i + 1}${f.titel ? ": " + f.titel : ""}`, 9, false, GRAU); p.y += 22;
+  }
+  N.pdf = p.bauen({titel: "Arbeitsnachweis " + N.id, autor: firma.name || "Volta"}, json, pruefsumme);
+  N.pruefsumme = pruefsumme; N.daten_json = json;
+}
+
+start();
+</script>
+</body>
+</html>
