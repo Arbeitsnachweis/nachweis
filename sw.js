@@ -1,5 +1,5 @@
 // Offline-Speicher der App. Bei Änderungen an der App VERSION erhöhen.
-const VERSION = "nachweis-1.2";
+const VERSION = "nachweis-1.3";
 const DATEIEN = ["./", "index.html", "manifest.webmanifest", "icon-180.png", "icon-192.png", "icon-512.png"];
 
 self.addEventListener("install", e => {
