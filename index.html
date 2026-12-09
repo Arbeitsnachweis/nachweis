@@ -75,7 +75,7 @@
 
 <script>
 "use strict";
-const APP_VERSION = "1.4";
+const APP_VERSION = "1.5";
 /* ============================================================ Hilfen */
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
@@ -530,7 +530,7 @@ function wortPasst(w, artWorte) {
 /* Vergleichsform: „1-fach“/„einfach“ → „1fach“, „1,5“ → „1d5“ (Querschnitte, Längen bleiben ein Wort) */
 const FACH_RE = /\b(\d|ein|zwei|drei|vier|fuenf)\s*fach\b/g, FACHZ = {ein: 1, zwei: 2, drei: 3, vier: 4, fuenf: 5};
 const normM = s => normW(String(s ?? "").replace(/(\d)[,.](\d)/g, "$1d$2")).replace(FACH_RE, (a, n) => (FACHZ[n] || n) + "fach")
-  .replace(/\b(\d+(?:d\d+)?)\s+(mm2|mm|cm|m|a|v|w|ma|kw)\b/g, "$1$2");   // „0,5 m“ → „0d5m“, „16 A“ → „16a“
+  .replace(/\b(\d+(?:d\d+)?)\s+(mm2|mm|cm|m|a|v|w|ma|kw|he|polig|adrig|ports?)\b/g, "$1$2");   // „0,5 m“ → „0d5m“, „16 A“ → „16a“
 const woerter = s => normM(s).split(" ").filter(w => w.length >= 2 && !STOPPWORTE.has(w));
 function trefferWert(worte, text) {
   const aw = normM(text).split(" ");
@@ -764,7 +764,26 @@ function sprachAuswerten(roh) {
     .sort((a, b) => a.start - b.start).filter((m, i, l) => !i || m.start >= l[i - 1].ende);
   const teile = [{art: "zeiten", text: text.slice(0, marken[0]?.start ?? text.length)}]
     .concat(marken.map((m, i) => ({art: m.art, text: text.slice(m.ende, marken[i + 1]?.start ?? text.length)})));
+  const alleArtikel = [...bauMat, ...(STAMM?.artikel || [])];
+  const voll = w => w.length && alleArtikel.some(m => trefferWert(w, m.text + " " + (m.hnr || "")) === 1);
+  const zerlegen = e => {
+    const tok = e.roh.split(/\s+/).filter(Boolean), stuecke = [];
+    if (woerter(e.roh).length < 2 || voll(woerter(e.roh))) return [e];
+    let i = 0, menge = null;
+    while (i < tok.length) {
+      const x = normW(tok[i]), n = /^\d+([.,]\d+)?$/.test(tok[i]) ? zahl(tok[i]) : ZAHLWORT[x];
+      if (n !== undefined && !(tok[i + 1] && normW(tok[i + 1]) === "fach")) { menge = n; i++; continue; }
+      let j = Math.min(tok.length, i + 6);
+      while (j > i && !voll(woerter(tok.slice(i, j).join(" ")))) j--;
+      if (j === i) return [e];                     // ein Stück passt zu keinem Artikel → lieber nicht zerlegen
+      stuecke.push({...e, roh: tok.slice(i, j).join(" "), menge: menge ?? (stuecke.length ? null : e.menge), kontext: ""});
+      menge = null; i = j;
+    }
+    return stuecke.length > 1 ? stuecke : [e];
+  };
   const materialEintragen = e => {
+    const st = zerlegen(e);
+    if (st.length > 1) return st.forEach(materialEintragen);
     const worte = woerter(e.roh), kontext = woerter(e.kontext || "").filter(w => !worte.includes(w));
     if (!worte.length) return;
     const ausschluss = merkmale(e.zubehoer || "");
@@ -789,7 +808,12 @@ function sprachAuswerten(roh) {
       else { variantenZeigen(kat.top, e.menge ?? 1, kat.fehlt); if (!e.pruefen) frei(false); }
     } else if (!e.pruefen) frei(true);
   };
+  const materialArtig = s => {   // kurzer Satz, der nur Material nennt („Lüfter.“, „20 Käfigmuttern.“)
+    if (OFFEN_RE.test(s) || normW(s).split(" ").length > 8 || /\b(bemerkung|intern|offen|erinner)/i.test(s)) return false;
+    return materialTeile(s).some(x => x.menge !== null || woerter(x.roh).some(w => alleArtikel.some(m => wortPasst(w, normM(m.text).split(" ")))));
+  };
   const satzZuordnen = (s, vorgabe) => {
+    if (vorgabe === "taetigkeit" && nurKunde(s)) return;   // „Heute bei Firma X.“ ist keine Tätigkeit
     const ms = materialSatz(s);
     if (ms) { ms.items.forEach(materialEintragen); if (ms.stark) return; }
     const z = zeitenLesen(s);
@@ -815,8 +839,10 @@ function sprachAuswerten(roh) {
         if (!ms?.stark) V.saetze.push({text: gross(s.replace(/[.!?]+$/, "")), ziel: ms ? "taetigkeit" : OFFEN_RE.test(s) ? "offen" : "intern", unklar: !ms && !OFFEN_RE.test(s)});
       });
     } else if (t.art === "material") {
-      const [liste, ...rest] = t.text.replace(/([.!?])\s+/, "$1\n").split("\n");
-      materialTeile(liste).forEach(materialEintragen);
+      const saetze = satzTeile(t.text.replace(/^[\s.:,;!?–-]+/, "")), liste = [];
+      while (saetze.length && (!liste.length || materialArtig(saetze[0]))) liste.push(saetze.shift().replace(/[.!?]+$/, ""));
+      const rest = saetze;
+      liste.join(", ").split(/,\s*/).filter(Boolean).length && materialTeile(liste.join(", ")).forEach(materialEintragen);
       rest.join(" ").trim() && satzTeile(rest.join(" ")).forEach(s => satzZuordnen(s, "intern"));
     } else satzTeile(t.text).forEach(s => satzZuordnen(s, {bemerkung: "intern", offen: "offen", intern: "intern"}[t.art]));
   }
