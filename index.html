@@ -75,7 +75,7 @@
 
 <script>
 "use strict";
-const APP_VERSION = "1.3";
+const APP_VERSION = "1.4";
 /* ============================================================ Hilfen */
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
@@ -523,38 +523,125 @@ const SYNONYME = [["serverschrank", "netzwerkschrank", "datenschrank", "rack", "
   ["lueft", "ventilator"], ["steckdosenleist", "steckerleist", "mehrfachsteckdos"], ["fi", "fehlerstromschutzschalt"],
   ["ls", "leitungsschutzschalt", "sicherungsautomat"], ["leerrohr", "isolierrohr", "wellrohr"]];
 function wortPasst(w, artWorte) {
+  if (/^\d/.test(w)) return artWorte.includes(w);   // Zahlen/Maße genau: „1m“ ist nicht „0d15m“
   const s = wStamm(w), gruppe = SYNONYME.find(g => g.includes(s)) || [s];
   return artWorte.some(a => gruppe.some(x => a.includes(x)) || (a.length >= 5 && s.includes(wStamm(a))));
 }
+/* Vergleichsform: „1-fach“/„einfach“ → „1fach“, „1,5“ → „1d5“ (Querschnitte, Längen bleiben ein Wort) */
+const FACH_RE = /\b(\d|ein|zwei|drei|vier|fuenf)\s*fach\b/g, FACHZ = {ein: 1, zwei: 2, drei: 3, vier: 4, fuenf: 5};
+const normM = s => normW(String(s ?? "").replace(/(\d)[,.](\d)/g, "$1d$2")).replace(FACH_RE, (a, n) => (FACHZ[n] || n) + "fach")
+  .replace(/\b(\d+(?:d\d+)?)\s+(mm2|mm|cm|m|a|v|w|ma|kw)\b/g, "$1$2");   // „0,5 m“ → „0d5m“, „16 A“ → „16a“
+const woerter = s => normM(s).split(" ").filter(w => w.length >= 2 && !STOPPWORTE.has(w));
 function trefferWert(worte, text) {
-  const aw = normW(text).split(" ");
+  const aw = normM(text).split(" ");
   return worte.length ? worte.filter(w => wortPasst(w, aw)).length / worte.length : 0;
 }
-function materialSuchen(eintrag, bauMat) {
-  const worte = normW(eintrag.roh).split(" ").filter(w => w.length >= 2 && !STOPPWORTE.has(w) && !/^\d+$/.test(w));
-  const schwelle = worte.length <= 1 ? 1 : 0.5;
-  const bewerten = l => l.map(m => ({m, s: trefferWert(worte, m.text + " " + (m.hnr || ""))})).filter(x => x.s >= schwelle);
-  const bau = bewerten(bauMat || baustelleMaterial()), kat = bewerten(STAMM?.artikel || []);
-  const best = l => Math.max(0, ...l.map(x => x.s));
-  if (bau.length && best(bau) >= best(kat)) return {quelle: "baustelle", treffer: bau.filter(x => x.s === best(bau)).map(x => x.m)};
-  if (kat.length) return {quelle: "katalog", treffer: kat.filter(x => x.s === best(kat)).slice(0, 1).map(x => x.m)};
-  return {quelle: null, treffer: []};
+/* Merkmale, die aus einem Artikel einen ANDEREN Artikel machen (bei Elektromaterial klingt vieles gleich):
+   nur wählen, wenn sie auch gesagt wurden – „Steckdose“ ist nicht „Steckdose mit Klappdeckel“. */
+const HART = ["klappdeckel", "deckel", "aufputz", "unterputz", "feucht", "beleucht", "kontroll", "led", "usb", "kinderschutz", "beruehrungsschutz",
+  "wechsel", "kreuz", "serien", "taster", "tastsensor", "jalousie", "rollladen", "rolladen", "dimmer", "beschrift", "ueberspannung", "allwetter",
+  "schalter", "steckdos", "rahmen", "wippe", "abdeckung", "zentralplatte", "netzteil", "gateway", "modul", "aktor"];
+const SERIE = ["e2", "e3", "event", "esprit", "standard", "studio", "x1", "f100", "106", "55", "allwetter", "flow", "pure", "reflex",
+  "future", "balance", "carat", "solo", "duro", "q1", "q3", "s1", "b1", "b3", "b7", "r1", "r3", "k1", "ls990", "cd500", "as500", "a500", "a550"];
+function merkmale(text) {
+  const f = new Set();
+  for (let w of normM(text).split(" ")) {
+    if (w === "unterputz") f.add("up"); if (w === "aufputz") f.add("ap");
+    if (/^ip\d\d$/.test(w) || /^\dfach$/.test(w) || w === "ap" || w === "up") f.add(w);
+    HART.forEach(h => w.includes(h) && f.add(h));
+    if (SERIE.includes(w)) f.add("serie:" + w);
+  }
+  if (f.has("klappdeckel")) f.add("deckel");
+  return f;
 }
-function materialTeile(text) {
-  return text.split(/,|;|\bund\b|\bsowie\b|\bplus\b/i).map(s => s.trim().replace(/[.!?:]+$/, "")).filter(Boolean).map(s => {
-    const w = s.split(/\s+/);
+function weichExtras(worte, text) {   // Wörter im Artikel, die nicht gesagt wurden (Farbe, Serie, Länge …)
+  return normM(text).split(" ").filter(a => a.length >= 2 && !STOPPWORTE.has(a) && !worte.some(w => wortPasst(w, [a]))).length;
+}
+function varianten(worte, kontext, liste, opt = {}) {
+  const sf = merkmale(worte.join(" ")), kf = merkmale(kontext.join(" ")), weg = opt.ausschluss || new Set(), gesehen = new Set();
+  if (![...sf].some(f => f.startsWith("serie:"))) kf.forEach(f => f.startsWith("serie:") && sf.add(f));   // Serie vom Hauptartikel erben
+  const k = liste.filter(m => { const n = normM(m.text); if (gesehen.has(n)) return false; gesehen.add(n); return true; })
+    .map(m => {
+      const t = m.text + " " + (m.hnr || ""), af = merkmale(m.text);
+      return {m, s: trefferWert(worte, t), kx: kontext.length ? trefferWert(kontext, t) : 0,
+              gesagtFehlt: [...sf].filter(f => !af.has(f)).length, zub: [...af].filter(f => weg.has(f) && !sf.has(f)).length,
+              fehlt: [...af].filter(f => !sf.has(f) && !kf.has(f) && !f.startsWith("serie:")), weich: weichExtras(worte.concat(kontext), m.text)};
+    }).filter(x => x.s >= (worte.length <= 1 ? 1 : 0.5));
+  if (!k.length) return {best: 0, top: [], sicher: false, eins: null};
+  const best = Math.max(...k.map(x => x.s));
+  let top = k.filter(x => x.s === best);
+  for (const key of ["gesagtFehlt", "zub"]) { const mi = Math.min(...top.map(x => x[key])); top = top.filter(x => x[key] === mi); }
+  const kandidaten = top;
+  const minH = Math.min(...top.map(x => x.fehlt.length)); top = top.filter(x => x.fehlt.length === minH);
+  const maxK = Math.max(...top.map(x => x.kx)); top = top.filter(x => x.kx === maxK);
+  const minW = Math.min(...top.map(x => x.weich)), exakt = top.filter(x => x.weich === minW);
+  const eins = top.length === 1 ? top[0] : minW === 0 && exakt.length === 1 ? exakt[0] : null;
+  const passt = top[0].gesagtFehlt === 0 && (minH === 0 || (opt.bau && top.length === 1));
+  const zeigen = passt ? top : kandidaten;   // unsicher → alle in Frage kommenden Varianten zeigen
+  const nicht = [...new Set([...zeigen[0].fehlt, ...[...sf].filter(f => !merkmale(zeigen[0].m.text).has(f)).map(f => "ohne " + f)])]
+    .map(f => f.replace("serie:", "Serie "));
+  return {best, top: zeigen.map(x => x.m), hart: passt ? 0 : 1, fehlt: zeigen.length === 1 ? nicht : [], eins: eins?.m || null,
+          sicher: !!eins && passt && (best >= 0.99 || (best >= 0.75 && worte.length >= 3) || (opt.bau && top.length === 1))};
+}
+/* Materialangaben zerlegen: „20 Gira Steckdosen Standard 55 mit 1-fach Rahmen, die Patchkabel und 3 Wago“ →
+   20 Steckdosen · 20 Rahmen (Menge + Serie vom Hauptartikel) · alle Patchkabel · 3 Wago.
+   „mit Klappdeckel“ bleibt Merkmal; „mit Rahmen/Wippe/Abdeckung …“ ist ein eigener Artikel. */
+const MAT_VERBEN = "verbaut|eingebaut|verwendet|gebraucht|eingesetzt|benutzt|verarbeitet|angeklemmt|montiert|gesetzt|installiert|verlegt|angeschlossen|getauscht|ausgetauscht|ersetzt|angebracht";
+const ZUBEHOER = ["rahmen", "wippe", "abdeckung", "abdeckplatte", "zentralplatte", "zentralstueck", "einsatz", "einsaetz", "geraetedos", "unterputzdos",
+  "klemme", "stecker", "kupplung", "buchse", "blende", "tastsensor", "leuchtmittel", "schraube", "duebel", "kabelbinder"];
+function materialTeile(text, satz) {
+  const ohne = s => {
+    s = s.replace(new RegExp(`\\b(${MAT_VERBEN}|wurden|wurde|worden|habe|hab|haben|ich|wir|es|sind|ist|dabei|heute|insgesamt|zusätzlich|zusaetzlich|außerdem|ausserdem|dann|dort|hier|da|dazu|davon|auch|noch|bitte)\\b`, "gi"), " ");
+    if (satz) s = s.replace(/\b(im|in der|in den|in die|am|an der|an die|auf dem|auf der|auf die|bei|beim|für den|für die|fuer den|fuer die|zum|zur)\s+\S+/gi, " ");
+    return s.replace(/\s+/g, " ").trim().replace(/[.!?:]+$/, "");
+  };
+  const lesen = s => {
+    const w = ohne(s).split(/\s+/).filter(Boolean);
     let menge = null, einheit = null, alle = false;
     while (w.length) {
       const x = normW(w[0]);
       if (["die", "alle", "saemtliche"].includes(x)) { alle = true; w.shift(); continue; }
-      if (["der", "das", "den", "dem", "des", "noch", "dann", "auch"].includes(x)) { w.shift(); continue; }
+      if (["der", "das", "den", "dem", "des"].includes(x)) { w.shift(); continue; }
+      if (menge === null && /^\d+x$/.test(x)) { menge = +x.slice(0, -1); w.shift(); continue; }
+      const fach = w[1] && normW(w[1]) === "fach";
       const n = /^\d+([.,]\d+)?$/.test(w[0]) ? zahl(w[0]) : ZAHLWORT[x];
-      if (n !== undefined && menge === null) { menge = n; w.shift(); continue; }
+      if (n !== undefined && menge === null && !fach) { menge = n; w.shift(); continue; }
+      if (menge !== null && /^(x|mal)$/.test(x)) { w.shift(); continue; }
       if (menge !== null && /^(meter|m|stueck|stk|stck)$/.test(x)) { einheit = x.startsWith("m") ? "m" : "Stk"; w.shift(); continue; }
       break;
     }
-    return {roh: w.join(" "), menge, einheit, alle};
-  }).filter(x => x.roh);
+    return {roh: w.join(" "), menge, einheit, alle, kontext: ""};
+  };
+  const istZubehoer = s => normM(s).split(" ").some(w => ZUBEHOER.some(z => w.includes(z)));
+  const erg = [];
+  for (const seg of text.split(/(?<!\d),|,(?!\d)|;|\bsowie\b|\bplus\b/i)) {
+    const [kopf, ...mitTeile] = seg.split(/\bmit\b/i);
+    const koepfe = kopf.split(/\bund\b/i).map(lesen).filter(x => x.roh);
+    const haupt = koepfe.at(-1), extra = [];
+    for (const mt of mitTeile)
+      for (const x of mt.split(/\bund\b/i).map(lesen).filter(x => x.roh)) {
+        if (haupt && x.menge === null && !istZubehoer(x.roh)) haupt.roh += " mit " + x.roh;     // Merkmal: „mit Klappdeckel“
+        else extra.push({...x, menge: x.menge ?? haupt?.menge ?? null, alle: x.alle || (x.menge === null && !!haupt?.alle),
+                         kontext: haupt ? haupt.roh.replace(/\bmit\b.*/i, "") : ""});
+      }
+    if (haupt && extra.length) haupt.zubehoer = extra.map(x => x.roh).join(" ");
+    erg.push(...koepfe, ...extra);
+  }
+  erg.forEach((x, i) => { if (!x.kontext && i) x.kontext = erg[i - 1].roh.replace(/\bmit\b.*/i, ""); });
+  return erg;
+}
+/* Material aus einem normalen Satz: „Es wurden 20 Steckdosen verbaut“, „ich habe 3 Netzteile eingebaut“.
+   Bei „montiert/gesetzt/verlegt …“ ist es meist auch eine Tätigkeit – dann nur mit Mengenangabe sicher Material. */
+const MAT_STARK = /\b(verbaut|eingebaut|verwendet|gebraucht|eingesetzt|benutzt|verarbeitet|angeklemmt)\b/i;
+const MAT_SCHWACH = /\b(montiert|gesetzt|installiert|verlegt|angeschlossen|getauscht|ausgetauscht|ersetzt|angebracht)\b/i;
+function materialSatz(s) {
+  if (OFFEN_RE.test(s) || /\b(nicht|kein|keine|keinen)\b/i.test(s)) return null;
+  const stark = MAT_STARK.test(s);
+  if (!stark && !MAT_SCHWACH.test(s)) return null;
+  const items = materialTeile(s.replace(/\bmaterial(ien)?\b/gi, " "), true);
+  if (!items.length) return null;
+  if (!stark && !items.some(x => x.menge !== null)) items.forEach(x => x.pruefen = true);
+  return {items, stark};
 }
 const satzTeile = t => t.replace(/([.!?])\s+/g, "$1\n").split("\n").map(s => s.trim()).filter(Boolean);
 const OFFEN_RE = /\b(muss|muessen|müssen|sollte|sollten|fehlt|fehlen)\b.*\bnoch\b|\bnoch\b.*\b(muss|muessen|müssen|fehlt|fehlen|zu erledigen)\b|\bnoch\s+zu\s+(machen|erledigen|montieren|setzen|anschließen|anschliessen)\b|\bnoch\s+nicht\s+(fertig|erledigt|angeschlossen|montiert|gemacht)\b|\b(ist|sind)\s+noch\s+offen\b/i;
@@ -588,7 +675,7 @@ function erinnerungLesen(s) {
   const p = n => String(n).padStart(2, "0");
   return {wann: `${tag.getFullYear()}-${p(tag.getMonth() + 1)}-${p(tag.getDate())}T${p(h)}:${p(mi)}`, text: gross(t.replace(/[.!?]+$/, "").trim()), an: true};
 }
-const ZEITWORT = {null: 0, eins: 1, zwei: 2, drei: 3, vier: 4, fuenf: 5, sechs: 6, sieben: 7, acht: 8, neun: 9, zehn: 10, elf: 11, zwoelf: 12,
+const ZEITWORT = {null: 0, achte: 8, eins: 1, zwei: 2, drei: 3, vier: 4, fuenf: 5, sechs: 6, sieben: 7, acht: 8, neun: 9, zehn: 10, elf: 11, zwoelf: 12,
   dreizehn: 13, vierzehn: 14, fuenfzehn: 15, sechzehn: 16, siebzehn: 17, achtzehn: 18, neunzehn: 19, zwanzig: 20, einundzwanzig: 21,
   zweiundzwanzig: 22, dreiundzwanzig: 23, vierundzwanzig: 24, fuenfundzwanzig: 25, dreissig: 30, fuenfunddreissig: 35, vierzig: 40,
   fuenfundvierzig: 45, fuenfzig: 50, fuenfundfuenfzig: 55};
@@ -612,10 +699,14 @@ function zeitenLesen(text) {
   const treffer = [...text.matchAll(re)].filter(m => +m[1] <= 24 && +m[3] <= 24 && +(m[2] || 0) < 60 && +(m[4] || 0) < 60);
   const p = n => String(n).padStart(2, "0");
   let letzt = 0;
+  const nach = [];
   treffer.forEach((m, i) => {
     const ende = i + 1 < treffer.length ? treffer[i + 1].index : text.length;
     let was = text.slice(m.index + m[0].length, ende).replace(/^[\s.,:;–-]+/, "").replace(/[\s.,;]+$/, "")
       .replace(/\s+(und|dann|danach|anschließend|anschliessend|von)$/i, "").trim();
+    const ws = satzTeile(was), bleib = [ws.shift() || ""];
+    for (const s of ws) (materialSatz(s)?.stark || OFFEN_RE.test(s) ? nach : bleib).push(s);
+    was = bleib.join(" ").replace(/[\s.,;]+$/, "");
     const l = was.toLowerCase();
     if (/^(pause|mittag)/.test(l)) return;
     const art = /rückfahrt|rueckfahrt|heimfahrt|rückweg|rueckweg|zurückgefahren|zurueckgefahren|nach hause/.test(l) ? "rueckfahrt"
@@ -629,7 +720,7 @@ function zeitenLesen(text) {
     letzt = bh * 60 + bm;
     erg.push({von: `${p(vh)}:${p(vm)}`, bis: `${p(bh)}:${p(bm)}`, art, text: istFahrt({art}) ? "" : gross(was), an: true});
   });
-  return {zeiten: erg, rest: treffer.length ? text.slice(0, treffer[0].index) : text};
+  return {zeiten: erg, rest: (treffer.length ? text.slice(0, treffer[0].index) : text) + (nach.length ? " " + nach.join(" ") : "")};
 }
 /* Kunde im Diktat finden: ein kennzeichnendes Wort aus dem Kundennamen kommt im Text vor („bei Firma Beispiel“, „Herr Müller“). */
 const KUNDE_ALLGEMEIN = new Set("herr herrn frau familie fam firma gmbh mbh praxis kunde kundin bei beim zahnarzt zahnarztpraxis dr med und co kg ag ug ohg gbr ev haus hausverwaltung objekt the".split(" "));
@@ -666,18 +757,49 @@ function sprachAuswerten(roh) {
   // 1. Erinnerungen herausziehen (egal wo im Text)
   text = satzTeile(text).filter(s => { if (/erinner/i.test(s)) { V.erinnerungen.push(erinnerungLesen(s)); return false; } return true; }).join(" ");
   // 2. Abschnitte nach Stichworten
-  const MARKER = [["material", /(?:dazu\s+|außerdem\s+|ausserdem\s+)?(?:habe|hab)\s+ich\s+(?:\S+\s+){0,2}material(?:ien)?\s+(?:verbaut|eingebaut|verwendet|montiert|gebraucht)\s*:?|\b(?:verbautes\s+)?material(?:ien)?\s*:|\bverbaut\s*:/gi],
+  const MARKER = [["material", /(?:dazu\s+|außerdem\s+|ausserdem\s+)?(?:habe|hab)\s+ich\s+(?:\S+\s+){0,2}material(?:ien)?\s+(?:verbaut|eingebaut|verwendet|montiert|gebraucht)\s*:?|\b(?:verbautes\s+)?material(?:ien)?\b\s*:?|\bverbaut\s*:/gi],
                   ["bemerkung", /\bbemerkung(?:en)?\s*:?/gi], ["offen", /\boffene\s+(?:punkte|arbeiten)\s*:?|\bnoch\s+offen\s*:/gi],
-                  ["intern", /\binterne?\s+notiz\s*:?|\bintern\s*:/gi]];
+                  ["intern", /\binterne?\s+notiz\s*:?|\bintern\b\s*:?/gi]];
   const marken = MARKER.flatMap(([art, re]) => [...text.matchAll(re)].map(m => ({art, start: m.index, ende: m.index + m[0].length})))
     .sort((a, b) => a.start - b.start).filter((m, i, l) => !i || m.start >= l[i - 1].ende);
   const teile = [{art: "zeiten", text: text.slice(0, marken[0]?.start ?? text.length)}]
     .concat(marken.map((m, i) => ({art: m.art, text: text.slice(m.ende, marken[i + 1]?.start ?? text.length)})));
+  const materialEintragen = e => {
+    const worte = woerter(e.roh), kontext = woerter(e.kontext || "").filter(w => !worte.includes(w));
+    if (!worte.length) return;
+    const ausschluss = merkmale(e.zubehoer || "");
+    const bau = varianten(worte, kontext, bauMat, {bau: true, ausschluss}), kat = varianten(worte, kontext, STAMM?.artikel || [], {ausschluss});
+    const ohneZahl = e.menge === null || e.alle, gesagt = `gesagt: „${e.roh}“`;
+    // nur aus dem Satz vermutet (z. B. „Kabel verlegt“ ohne Menge): nur ein eindeutiger Artikel wird vorgeschlagen, sonst nichts
+    if (e.pruefen && !(bau.top.length === 1 && bau.hart === 0) && !kat.sicher) return;
+    const frei = an => V.material.push({menge: e.menge ?? 1, einheit: e.einheit || "Stk", text: gross(e.roh), nachtragen: true, an,
+      hinweis: (an ? "" : "oder: ") + "🧾 noch nicht hinterlegt – wird angelegt, Rechnung fehlt noch (Volta sucht danach)"});
+    const variantenZeigen = (l, menge, merk) => {
+      l.slice(0, 5).forEach(m => V.material.push({...alsNachweisMaterial(m, menge ?? m.menge ?? 1), ...(e.einheit && !m.quelle ? {einheit: e.einheit} : {}), an: false,
+        hinweis: (l.length > 1 ? "⚠ mehrere Varianten – die richtige anhaken" : `⚠ nicht so gesagt${merk.length ? " (" + merk.join(", ") + ")" : ""} – stimmt das?`) + ` · ${gesagt}`}));
+    };
+    if (bau.top.length && bau.best >= kat.best && (bau.sicher || !kat.sicher || ohneZahl)) {
+      if (ohneZahl && bau.hart === 0) bau.top.forEach(m => V.material.push({...alsNachweisMaterial(m, m.menge), an: !e.pruefen,
+        hinweis: `● Baustelle${e.pruefen ? " – aus dem Satz erkannt, stimmt das?" : ""} · ${gesagt}`}));
+      else if (bau.sicher) V.material.push({...alsNachweisMaterial(bau.eins, e.menge), an: !e.pruefen, hinweis: `● Baustelle · ${gesagt}`});
+      else { variantenZeigen(bau.top, ohneZahl ? null : e.menge, bau.fehlt); if (!e.pruefen) frei(false); }
+    } else if (kat.top.length) {
+      if (kat.sicher) V.material.push({...alsNachweisMaterial(kat.eins, e.menge ?? 1), ...(e.einheit ? {einheit: e.einheit} : {}), an: !e.pruefen,
+        hinweis: `aus allen Artikeln${e.menge === null ? ", Menge prüfen" : ""} · ${gesagt}`});
+      else { variantenZeigen(kat.top, e.menge ?? 1, kat.fehlt); if (!e.pruefen) frei(false); }
+    } else if (!e.pruefen) frei(true);
+  };
   const satzZuordnen = (s, vorgabe) => {
+    const ms = materialSatz(s);
+    if (ms) { ms.items.forEach(materialEintragen); if (ms.stark) return; }
     const z = zeitenLesen(s);
     if (z.zeiten.length) {   // auch nachgeschobene Zeiten („… Von 8 bis 8:30 Anfahrt.“) erkennen
       V.zeiten.push(...z.zeiten);
-      if (z.rest.replace(/[\s.,;:!?–-]+/g, "") && !nurKunde(z.rest)) V.saetze.push({text: gross(z.rest.trim().replace(/[.!?]+$/, "")), ziel: "intern", unklar: true});
+      if (z.rest.replace(/[\s.,;:!?–-]+/g, "")) satzTeile(z.rest).filter(x => !nurKunde(x)).forEach(x => {
+        const ms = materialSatz(x);
+        if (ms) ms.items.forEach(materialEintragen);
+        if (!ms?.stark) V.saetze.push({text: gross(x.replace(/[.!?]+$/, "")), ziel: OFFEN_RE.test(x) ? "offen" : "intern", unklar: !OFFEN_RE.test(x)});
+      });
       return;
     }
     V.saetze.push({text: gross(s.replace(/[.!?]+$/, "")), ziel: OFFEN_RE.test(s) ? "offen" : vorgabe});
@@ -686,26 +808,22 @@ function sprachAuswerten(roh) {
     if (t.art === "zeiten") {
       const z = zeitenLesen(t.text);
       V.zeiten.push(...z.zeiten);
-      if (!z.zeiten.length) satzTeile(t.text).forEach(s => V.saetze.push({text: gross(s.replace(/[.!?]+$/, "")), ziel: OFFEN_RE.test(s) ? "offen" : "taetigkeit"}));
-      else if (z.rest.replace(/[\s.,;:!?–-]+/g, "")) satzTeile(z.rest).filter(s => !nurKunde(s)).forEach(s => V.saetze.push({text: gross(s.replace(/[.!?]+$/, "")), ziel: "intern", unklar: true}));
+      if (!z.zeiten.length) satzTeile(t.text).forEach(s => satzZuordnen(s, "taetigkeit"));
+      else if (z.rest.replace(/[\s.,;:!?–-]+/g, "")) satzTeile(z.rest).filter(s => !nurKunde(s)).forEach(s => {
+        const ms = materialSatz(s);
+        if (ms) ms.items.forEach(materialEintragen);
+        if (!ms?.stark) V.saetze.push({text: gross(s.replace(/[.!?]+$/, "")), ziel: ms ? "taetigkeit" : OFFEN_RE.test(s) ? "offen" : "intern", unklar: !ms && !OFFEN_RE.test(s)});
+      });
     } else if (t.art === "material") {
       const [liste, ...rest] = t.text.replace(/([.!?])\s+/, "$1\n").split("\n");
-      for (const e of materialTeile(liste)) {
-        const f = materialSuchen(e, bauMat);
-        if (f.quelle === "baustelle") f.treffer.forEach((m, i) => V.material.push({...alsNachweisMaterial(m, e.menge === null || e.alle ? m.menge : e.menge),
-            an: e.menge === null || e.alle || i === 0, hinweis: `● Baustelle – gesagt: „${e.roh}“`}));
-        else if (f.quelle === "katalog") V.material.push({...alsNachweisMaterial(f.treffer[0], e.menge ?? 1), ...(e.einheit ? {einheit: e.einheit} : {}),
-            an: true, hinweis: `aus allen Artikeln – gesagt: „${e.roh}“, Menge prüfen`});
-        else V.material.push({menge: e.menge ?? 1, einheit: e.einheit || "Stk", text: gross(e.roh), nachtragen: true, an: true,
-                              hinweis: "🧾 noch nicht hinterlegt – wird angelegt, Rechnung fehlt noch (Volta sucht danach)"});
-      }
+      materialTeile(liste).forEach(materialEintragen);
       rest.join(" ").trim() && satzTeile(rest.join(" ")).forEach(s => satzZuordnen(s, "intern"));
     } else satzTeile(t.text).forEach(s => satzZuordnen(s, {bemerkung: "intern", offen: "offen", intern: "intern"}[t.art]));
   }
   // nichts doppelt (z. B. wenn ein Satz beim Ergänzen noch einmal gesagt wurde)
   const einmal = (l, key) => { const s = new Set(); return l.filter(x => { const k = key(x); if (s.has(k)) return false; s.add(k); return true; }); };
   V.zeiten = einmal(V.zeiten, z => z.von + "|" + z.bis).sort((a, b) => a.von.localeCompare(b.von));
-  V.material = einmal(V.material, m => m.quelle || normW(m.text));
+  V.material = einmal([...V.material.filter(m => m.an), ...V.material.filter(m => !m.an)], m => m.quelle || normW(m.text));
   V.saetze = einmal(V.saetze.filter(s => s.text), s => normW(s.text));
   V.erinnerungen = einmal(V.erinnerungen, e => e.wann + "|" + normW(e.text));
   return V;
@@ -721,7 +839,7 @@ function sprache() {
     Bemerkung: Es muss noch der Potentialausgleich angeschlossen werden. Kunde möchte noch Änderungen.
     Erinnere mich morgen um 10 Uhr, dass ich den Kunden anrufe.“</p>
     <p class="hinweis">Den <b>Kunden</b> einfach nennen („bei Herrn Müller“ o. ä.) – er wird ausgewählt. Nicht hinterlegtes Material wird angelegt und als „Rechnung fehlt“ vermerkt.</p>
-    <p class="hinweis">Stichworte: <b>Material:</b> · <b>Bemerkung:</b> · <b>Offene Arbeiten:</b> · <b>Intern:</b> · <b>Erinnere mich …</b> – „die Patchkabel“ = alle offenen, „2 Patchkabel“ = genau 2. Zeiten sind Fachstunden, außer du sagst „Monteur“; „Anfahrt“ = Hinfahrt.</p>
+    <p class="hinweis">Stichworte (Doppelpunkt egal): <b>Material</b> · <b>Bemerkung</b> · <b>Offene Arbeiten</b> · <b>Intern</b> · <b>Erinnere mich …</b>. Material geht auch im Satz: „Es wurden 20 Steckdosen verbaut“. „die Patchkabel“ = alle offenen, „2 Patchkabel“ = genau 2. „20 Steckdosen mit 1-fach Rahmen“ = 20 Steckdosen + 20 Rahmen. Nicht Gesagtes (z. B. Klappdeckel) wird nicht einfach gewählt – dann ⚠ zum Anhaken. Zeiten sind Fachstunden, außer du sagst „Monteur“; „Anfahrt“ = Hinfahrt.</p>
     <p class="hinweis"><b>Ergänzen oder korrigieren:</b> einfach hier weiter diktieren oder falsch Verstandenes im Text ändern, dann neu auswerten. Beim Übernehmen wird das, was vorher per Sprache kam, <b>ersetzt</b> – nichts doppelt. Von Hand Eingetragenes bleibt.</p>
     <textarea id="sprachText" style="min-height:190px" placeholder="Hier hinein diktieren …">${esc(N.sprach_text || "")}</textarea>
     ${baustelleMaterial().length ? "" : `<p class="hinweis" style="color:#8a6100">Für diese Baustelle ist keine Materialliste da${N.daten.baustelle?.nr ? "" : " (erst Kunde und Baustelle wählen)"} – Material wird dann in allen Artikeln gesucht.</p>`}</div>
@@ -758,7 +876,8 @@ function vorschauZeichnen(V) {
     ${V.material.length ? `<table class="vs" style="width:100%">${V.material.map((m, i) => `<tr><td>${box("material", i)}</td>
       <td style="width:70px"><input inputmode="decimal" data-l="material" data-i="${i}" data-f="menge" value="${esc(zahlDE(m.menge))}"></td>
       <td>${esc(m.einheit)}</td><td><input data-l="material" data-i="${i}" data-f="text" value="${esc(m.text)}">
-      <div class="hinweis" ${m.quelle ? `style="color:var(--gruen)"` : m.nachtragen ? `style="color:#8a6100"` : ""}>${esc(m.hinweis)}</div></td></tr>`).join("")}</table>`
+      ${m.text.length > 22 ? `<div style="font-size:14px;font-weight:600;margin-top:3px">${esc(m.text)}</div>` : ""}
+      <div class="hinweis" ${m.hinweis.startsWith("⚠") || m.nachtragen ? `style="color:#8a6100"` : m.quelle ? `style="color:var(--gruen)"` : ""}>${esc(m.hinweis)}</div></td></tr>`).join("")}</table>`
       : `<p class="hinweis">Kein Material erkannt (Stichwort „Material:“).</p>`}
     <h2 style="margin-top:12px">Texte</h2>
     ${V.saetze.some(s => s.unklar) ? `<p class="hinweis" style="color:#8a6100;margin-top:0">⚠ = nicht sicher verstanden – bitte zuordnen oder oben im Text korrigieren und neu auswerten.</p>` : ""}
